@@ -27,6 +27,8 @@ var radius := BODY_RADIUS
 var local_path := PackedVector2Array()
 var progress_position := Vector2.ZERO
 var stalled_time := 0.0
+var wall_contact_time := 0.0
+var wall_repaths := 0
 
 func _ready() -> void:
 	start_position = position
@@ -39,7 +41,8 @@ func _ready() -> void:
 	collider.shape = shape
 	add_child(collider)
 	navigator = NavigationAgent2D.new()
-	navigator.path_desired_distance = 3.0
+	# Less than the 2px navmesh/body clearance: don't skip a corner too early.
+	navigator.path_desired_distance = 1.0
 	navigator.target_desired_distance = 2.0
 	navigator.radius = radius + 1.0
 	navigator.avoidance_enabled = true
@@ -215,7 +218,18 @@ func _move(safe_velocity: Vector2) -> void:
 		displacement = candidate - position
 	velocity = displacement / step
 	# Do not let collision sliding redirect the already-clipped step across a gate.
-	move_and_collide(displacement)
+	var hit := move_and_collide(displacement)
+	if hit != null and hit.get_collider() is StaticBody2D:
+		wall_contact_time += step
+		if wall_contact_time >= 0.25 and state in [State.TRAVEL, State.ENTER, State.CROSS]:
+			# Avoidance may displace us off the path near a corner. Rebuild from
+			# the actual position instead of chasing an old waypoint through a wall.
+			local_path.clear()
+			navigator.target_position = navigator.target_position
+			wall_repaths += 1
+			wall_contact_time = 0.0
+	else:
+		wall_contact_time = 0.0
 	if not local_path.is_empty():
 		navigator.set_velocity_forced(velocity)
 

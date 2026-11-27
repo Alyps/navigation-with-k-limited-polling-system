@@ -151,6 +151,17 @@ func _build_navigation_and_walls() -> void:
 	var region := NavigationRegion2D.new()
 	region.navigation_polygon = polygon
 	add_child(region)
+	# The navmesh and physics walls do not automatically constrain RVO velocities.
+	# A clockwise boundary keeps avoidance agents INSIDE the walkable floor.
+	var avoidance_outline := merged.duplicate()
+	if not Geometry2D.is_polygon_clockwise(avoidance_outline):
+		avoidance_outline.reverse()
+	var boundary := NavigationObstacle2D.new()
+	boundary.name = "AvoidanceWalls"
+	boundary.vertices = avoidance_outline
+	boundary.avoidance_enabled = true
+	boundary.avoidance_layers = 1
+	add_child(boundary)
 	var wall := StaticBody2D.new()
 	wall.collision_layer = 1
 	add_child(wall)
