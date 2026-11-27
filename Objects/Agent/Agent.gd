@@ -1,11 +1,12 @@
 extends CharacterBody2D
 
-@export var speed := 82.0
+@export var speed := 300.0
 @onready var navigator: NavigationAgent2D = $NavigationAgent2D
 var level: ResearchLevel
 var destination: Marker2D
 
 func _ready() -> void:
+	navigator.max_speed = speed
 	var ancestor := get_parent()
 	while ancestor and not ancestor is ResearchLevel:
 		ancestor = ancestor.get_parent()

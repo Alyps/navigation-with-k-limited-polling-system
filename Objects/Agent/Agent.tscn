@@ -8,7 +8,7 @@ radius = 8.0
 [node name="Agent" type="CharacterBody2D" unique_id=1162229547]
 collision_layer = 2
 script = ExtResource("1")
-speed = 30000.0
+speed = 300.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1880955747]
 shape = SubResource("Body")
@@ -20,4 +20,4 @@ avoidance_enabled = true
 radius = 8.0
 neighbor_distance = 70.0
 time_horizon_agents = 0.8
-max_speed = 82.0
+max_speed = 300.0

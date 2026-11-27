@@ -13,7 +13,7 @@ outlines = Array[PackedVector2Array]([PackedVector2Array(0, 0, 520, 0, 520, 340,
 
 [node name="ResearchLevel" type="Node2D"]
 script = ExtResource("1")
-scenario_title = "Four rooms | short passages | k_max = 4"
+scenario_title = "Four rooms | short passages | k_max = 5"
 
 [node name="Regions" type="Node2D" parent="."]
 
@@ -42,7 +42,7 @@ use_edge_connections = false
 script = ExtResource("4")
 start_position = Vector2(509, 170)
 end_position = Vector2(563, 170)
-k_max = 4
+k_max = 5
 minimum_entry_interval = 0.3
 left_slots = Array[NodePath]([NodePath("Left1"), NodePath("Left2"), NodePath("Left3"), NodePath("Left4"), NodePath("Left5"), NodePath("Left6")])
 right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath("Right3"), NodePath("Right4"), NodePath("Right5"), NodePath("Right6")])
@@ -51,7 +51,7 @@ right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath(
 script = ExtResource("4")
 start_position = Vector2(509, 542)
 end_position = Vector2(563, 542)
-k_max = 4
+k_max = 5
 minimum_entry_interval = 0.3
 left_slots = Array[NodePath]([NodePath("Left1"), NodePath("Left2"), NodePath("Left3"), NodePath("Left4"), NodePath("Left5"), NodePath("Left6")])
 right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath("Right3"), NodePath("Right4"), NodePath("Right5"), NodePath("Right6")])
@@ -60,7 +60,7 @@ right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath(
 script = ExtResource("4")
 start_position = Vector2(260, 329)
 end_position = Vector2(260, 383)
-k_max = 4
+k_max = 5
 minimum_entry_interval = 0.3
 left_slots = Array[NodePath]([NodePath("Left1"), NodePath("Left2"), NodePath("Left3"), NodePath("Left4"), NodePath("Left5"), NodePath("Left6")])
 right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath("Right3"), NodePath("Right4"), NodePath("Right5"), NodePath("Right6")])
@@ -69,7 +69,7 @@ right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath(
 script = ExtResource("4")
 start_position = Vector2(812, 329)
 end_position = Vector2(812, 383)
-k_max = 4
+k_max = 5
 minimum_entry_interval = 0.3
 left_slots = Array[NodePath]([NodePath("Left1"), NodePath("Left2"), NodePath("Left3"), NodePath("Left4"), NodePath("Left5"), NodePath("Left6")])
 right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath("Right3"), NodePath("Right4"), NodePath("Right5"), NodePath("Right6")])

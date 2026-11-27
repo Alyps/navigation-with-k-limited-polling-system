@@ -13,7 +13,7 @@ outlines = Array[PackedVector2Array]([PackedVector2Array(0, 0, 520, 0, 520, 340,
 
 [node name="LongCorridors" type="Node2D"]
 script = ExtResource("1")
-scenario_title = "Two rooms | long corridors | k_max = 4"
+scenario_title = "Two rooms | long corridors | k_max = 5"
 
 [node name="Regions" type="Node2D" parent="."]
 
@@ -32,7 +32,7 @@ use_edge_connections = false
 script = ExtResource("4")
 start_position = Vector2(506, 80)
 end_position = Vector2(934, 80)
-k_max = 4
+k_max = 5
 minimum_entry_interval = 0.3
 left_slots = Array[NodePath]([NodePath("Left1"), NodePath("Left2"), NodePath("Left3"), NodePath("Left4"), NodePath("Left5"), NodePath("Left6"), NodePath("Left7"), NodePath("Left8"), NodePath("Left9"), NodePath("Left10")])
 right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath("Right3"), NodePath("Right4"), NodePath("Right5"), NodePath("Right6"), NodePath("Right7"), NodePath("Right8"), NodePath("Right9"), NodePath("Right10")])
@@ -41,7 +41,7 @@ right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath(
 script = ExtResource("4")
 start_position = Vector2(506, 260)
 end_position = Vector2(934, 260)
-k_max = 4
+k_max = 5
 minimum_entry_interval = 0.3
 left_slots = Array[NodePath]([NodePath("Left1"), NodePath("Left2"), NodePath("Left3"), NodePath("Left4"), NodePath("Left5"), NodePath("Left6"), NodePath("Left7"), NodePath("Left8"), NodePath("Left9"), NodePath("Left10")])
 right_slots = Array[NodePath]([NodePath("Right1"), NodePath("Right2"), NodePath("Right3"), NodePath("Right4"), NodePath("Right5"), NodePath("Right6"), NodePath("Right7"), NodePath("Right8"), NodePath("Right9"), NodePath("Right10")])

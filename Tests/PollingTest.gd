@@ -27,11 +27,34 @@ func _check(condition: bool, message: String) -> void:
 
 
 func _run() -> void:
+	_test_group_limit()
 	_test_dispatcher()
 	await _test_navigation(false)
 	await _test_navigation(true)
 	print("PASS: quota, fixed group, cancellation, slot reuse, direction lock, navigation and goal preservation")
 	quit()
+
+
+func _test_group_limit() -> void:
+	var link := PollingLink2D.new()
+	_check(link.k_max == 5, "Default group limit must be five")
+	_make_slots(link, 6)
+	root.add_child(link)
+	link.set_physics_process(false)
+	var clients: Array[Node2D] = []
+	for index in range(6):
+		var client := Client.new()
+		root.add_child(client)
+		clients.append(client)
+		_check(link.request(client, 0), "Reserve group-limit client")
+		link.register_arrival(client, 0)
+	link._physics_process(0)
+	_check(link.permitted == clients[0] and link.pending.size() == 4, "Only five of six waiting clients may be selected")
+	_check(not link.pending.has(clients[5]), "Sixth client must wait for a later visit")
+	for client in clients:
+		link.cancel(client)
+		client.free()
+	link.free()
 
 
 func _make_slots(link: PollingLink2D, count: int) -> void:
@@ -48,7 +71,7 @@ func _make_slots(link: PollingLink2D, count: int) -> void:
 
 func _test_dispatcher() -> void:
 	var link := PollingLink2D.new()
-	link.k_max = 3
+	link.k_max = 2
 	link.start_position = Vector2.ZERO
 	link.end_position = Vector2(100, 0)
 	_make_slots(link, 4)
@@ -67,7 +90,7 @@ func _test_dispatcher() -> void:
 	link.register_arrival(second, 0)
 	link.register_arrival(opposite, 1)
 	link._physics_process(0)
-	_check(link.permitted == first and link.pending == [second], "Adaptive quota must select two")
+	_check(link.permitted == first and link.pending == [second], "Snapshot quota must select two regardless of the opposite queue")
 	_check(link.request(late, 0), "Late reservation")
 	link.register_arrival(late, 0)
 	_check(not link.pending.has(late), "Late arrival must not expand selected group")

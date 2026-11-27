@@ -1,0 +1,7 @@
+[gd_scene format=3 uid="uid://tcli7o68rfle"]
+
+[ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
+
+[node name="MultiDoorRooms" type="Node2D" unique_id=1853294970]
+script = ExtResource("1")
+navigation_mode = 0

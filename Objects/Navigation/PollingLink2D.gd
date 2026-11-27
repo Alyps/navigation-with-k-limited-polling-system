@@ -5,7 +5,7 @@ extends NavigationLink2D
 
 enum Side { LEFT, RIGHT }
 
-@export_range(1, 128) var k_max: int = 8
+@export_range(1, 128) var k_max: int = 5
 @export var left_slots: Array[Marker2D] = []
 @export var right_slots: Array[Marker2D] = []
 @export var agent_radius: float = 8.0
@@ -142,8 +142,7 @@ func _begin_visit() -> void:
 		active_side = Side.LEFT if left_frame <= right_frame else Side.RIGHT
 	_reassign(active_side)
 	var count: int = queues[active_side].size()
-	var total: int = queues[0].size() + queues[1].size()
-	var quota := mini(count, 1 + floori(float(maxi(k_max, 1) - 1) * count / total))
+	var quota := mini(count, maxi(k_max, 1))
 	pending.assign(queues[active_side].slice(0, quota))
 	_compacted = false
 	_last_entry_time = -INF

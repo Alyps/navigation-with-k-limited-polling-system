@@ -1,0 +1,227 @@
+extends CharacterBody2D
+const BODY_RADIUS := 7.0
+enum State { TRAVEL, QUEUE, WAIT, ALIGN, ENTER, CROSS }
+var state := State.TRAVEL
+var level: Node2D
+var dispatcher: PollingArea2D
+var polling_enabled := true
+var route_seed := 42
+var route_rng := RandomNumberGenerator.new()
+var start_position := Vector2.ZERO
+var navigator: NavigationAgent2D
+var room := 0
+var target_room := 0
+var destination := Vector2.ZERO
+var speed := 360.0
+var entry_gate := -1
+var exit_gate := -1
+var slot_index := -1
+var registration_order := -1
+var slot_position := Vector2.ZERO
+var registered := false
+var completed_trips := 0
+var next := Vector2.ZERO
+var step := 0.0
+var color := Color.WHITE
+var radius := BODY_RADIUS
+var local_path := PackedVector2Array()
+var progress_position := Vector2.ZERO
+var stalled_time := 0.0
+
+func _ready() -> void:
+	start_position = position
+	route_rng.seed = route_seed
+	collision_layer = 2
+	collision_mask = 3
+	var shape := CircleShape2D.new()
+	shape.radius = radius
+	var collider := CollisionShape2D.new()
+	collider.shape = shape
+	add_child(collider)
+	navigator = NavigationAgent2D.new()
+	navigator.path_desired_distance = 3.0
+	navigator.target_desired_distance = 2.0
+	navigator.radius = radius + 1.0
+	navigator.avoidance_enabled = true
+	navigator.neighbor_distance = 100.0
+	navigator.max_neighbors = 40
+	navigator.time_horizon_agents = 0.3
+	navigator.max_speed = speed
+	add_child(navigator)
+	navigator.velocity_computed.connect(_move)
+	choose_destination()
+
+func choose_destination() -> void:
+	local_path.clear()
+	target_room = (room + 1 + route_rng.randi_range(0, 4)) % 6
+	destination = level.interests[target_room][route_rng.randi_range(0, 1)]
+	navigator.target_position = destination
+	state = State.TRAVEL
+	registered = false
+	entry_gate = -1
+	exit_gate = -1
+
+func assign_slot(index: int, point: Vector2) -> void:
+	local_path.clear()
+	slot_index = index
+	slot_position = point
+	state = State.QUEUE
+	navigator.target_position = point
+
+func ready_for_entry() -> bool:
+	return registered and position.distance_to(slot_position) < 3.0
+
+func grant_entry() -> void:
+	local_path.clear()
+	state = State.ALIGN
+	var gate: Dictionary = dispatcher.gates[entry_gate]
+	navigator.target_position = gate.center - gate.normal * 28.0
+
+func halt() -> void:
+	velocity = Vector2.ZERO
+	navigator.velocity = Vector2.ZERO
+	next = position
+
+func _physics_process(delta: float) -> void:
+	step = delta
+	if NavigationServer2D.map_get_iteration_id(navigator.get_navigation_map()) == 0:
+		return
+	next = navigator.get_next_path_position()
+	if not polling_enabled:
+		# Room membership is geometric here: there are no admission events.
+		room = -1
+		for g in range(level.rooms.size()):
+			if level.rooms[g].grow(-radius - 1.0).has_point(position):
+				room = g
+				break
+		if room == -1:
+			local_path.clear()
+	if state == State.TRAVEL:
+		if position.distance_to(destination) < 5.0:
+			room = target_room
+			completed_trips += 1
+			level.trips += 1
+			choose_destination()
+			halt()
+			return
+		if polling_enabled:
+			var remaining := PackedVector2Array([position])
+			var path := navigator.get_current_navigation_path()
+			for i in range(navigator.get_current_navigation_path_index(), path.size()):
+				remaining.append(path[i])
+			var intent := dispatcher.detect(remaining)
+			if intent.x != -1:
+				dispatcher.reserve(self, intent.x, intent.y)
+				halt()
+				return
+	elif state == State.QUEUE or state == State.WAIT:
+		next = slot_position
+		if position.distance_to(slot_position) < 3.0:
+			local_path.clear()
+			if not registered:
+				dispatcher.arrive(self)
+				registered = true
+			state = State.WAIT
+			next = position
+		else:
+			state = State.QUEUE
+	elif state == State.ALIGN:
+		next = navigator.target_position
+		if position.distance_to(navigator.target_position) < 3.0:
+			state = State.ENTER
+			var gate: Dictionary = dispatcher.gates[entry_gate]
+			navigator.target_position = gate.center + gate.normal * 20.0
+			next = position
+	elif state == State.ENTER:
+		var gate: Dictionary = dispatcher.gates[entry_gate]
+		if (position - gate.center).dot(gate.normal) >= -radius:
+			dispatcher.confirm_entry(self)
+			state = State.CROSS
+			var output: Dictionary = dispatcher.gates[exit_gate]
+			navigator.target_position = output.center - output.normal * 28.0
+			next = position
+	elif state == State.CROSS:
+		var output: Dictionary = dispatcher.gates[exit_gate]
+		if (position - output.center).dot(output.normal) < -radius - 2.0 and level.rooms[exit_gate].has_point(position):
+			dispatcher.confirm_exit(self)
+			room = exit_gate
+			state = State.TRAVEL
+			navigator.target_position = destination
+			next = position
+	if state == State.TRAVEL and room == target_room:
+		next = destination
+	var ordinary_room_step: bool = not polling_enabled and room >= 0 and level.rooms[room].grow(-10.0).has_point(next)
+	if not polling_enabled and not ordinary_room_step and room != target_room:
+		local_path.clear()
+	if state in [State.QUEUE, State.WAIT, State.ALIGN] or (state == State.TRAVEL and room == target_room) or ordinary_room_step:
+		var goal := next
+		if position.distance_to(progress_position) > 4.0:
+			progress_position = position
+			stalled_time = 0.0
+		else:
+			stalled_time += delta
+		if position.distance_to(goal) > 3.0 and stalled_time > 0.6:
+			_plan_room_detour(goal)
+			stalled_time = 0.0
+		while not local_path.is_empty() and position.distance_to(local_path[0]) < (6.0 if local_path.size() > 1 else 1.5):
+			local_path.remove_at(0)
+		if not local_path.is_empty():
+			next = local_path[0]
+	navigator.avoidance_priority = 1.0 if next.distance_to(position) < 0.01 else 0.5
+	navigator.velocity = (next - position).limit_length(speed * delta) / delta
+	queue_redraw()
+
+## Local recovery routes around stationary queue bodies; RVO alone can deadlock.
+func _plan_room_detour(goal: Vector2) -> void:
+	var bounds: Rect2 = level.rooms[room].grow(-10.0)
+	var grid := AStarGrid2D.new()
+	grid.region = Rect2i(Vector2i.ZERO, Vector2i(bounds.size / 10.0) + Vector2i.ONE)
+	grid.cell_size = Vector2(10, 10)
+	grid.offset = bounds.position
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.update()
+	for other in level.bodies:
+		if other == self or not bounds.grow(20.0).has_point(other.position):
+			continue
+		var cell := Vector2i(((other.position - bounds.position) / 10.0).round())
+		for y in range(cell.y - 2, cell.y + 3):
+			for x in range(cell.x - 2, cell.x + 3):
+				var id := Vector2i(x, y)
+				if grid.is_in_boundsv(id) and grid.get_point_position(id).distance_to(other.position) < 19.0:
+					grid.set_point_solid(id)
+	var start := Vector2i(((position - bounds.position) / 10.0).round()).clamp(Vector2i.ZERO, grid.region.size - Vector2i.ONE)
+	var end := Vector2i(((goal - bounds.position) / 10.0).round()).clamp(Vector2i.ZERO, grid.region.size - Vector2i.ONE)
+	grid.set_point_solid(start, false)
+	if not grid.is_point_solid(end):
+		local_path = grid.get_point_path(start, end)
+		if not local_path.is_empty():
+			local_path.remove_at(0)
+			local_path.append(goal)
+
+func _move(safe_velocity: Vector2) -> void:
+	if step <= 0:
+		return
+	# The grid detour already accounts for nearby bodies. RVO can otherwise
+	# hold an agent indefinitely between stationary reservations. Physics still
+	# resolves every movement; refresh the avoidance velocity after this step.
+	if not local_path.is_empty():
+		safe_velocity = (next - position).limit_length(speed * step) / step
+	var displacement := safe_velocity.limit_length(position.distance_to(next) / step) * step
+	# Hard admission guard AFTER avoidance, including whole body and fast steps.
+	if polling_enabled and state in [State.TRAVEL, State.QUEUE, State.WAIT, State.ALIGN]:
+		var bounds: Rect2 = level.rooms[room].grow(-radius - 1.0)
+		var candidate := position + displacement
+		candidate = candidate.clamp(bounds.position, bounds.end)
+		displacement = candidate - position
+	velocity = displacement / step
+	# Do not let collision sliding redirect the already-clipped step across a gate.
+	move_and_collide(displacement)
+	if not local_path.is_empty():
+		navigator.set_velocity_forced(velocity)
+
+func _draw() -> void:
+	draw_circle(Vector2.ZERO, radius, color)
+	if state == State.WAIT:
+		draw_arc(Vector2.ZERO, radius + 3.0, 0, TAU, 16, Color.WHITE, 1.5)
+	if state in [State.ALIGN, State.ENTER, State.CROSS]:
+		draw_circle(Vector2.ZERO, 3.0, Color.WHITE)
