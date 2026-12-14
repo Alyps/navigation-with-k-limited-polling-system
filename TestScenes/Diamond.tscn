@@ -1,0 +1,7 @@
+[gd_scene format=3 uid="uid://d188klf33xcue"]
+
+[ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
+
+[node name="Diamond" type="Node2D" unique_id=2063363274]
+script = ExtResource("1")
+layout = 4

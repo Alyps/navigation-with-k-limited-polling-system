@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://cc4xdt4dbhhuy"]
+
+[ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
+
+[node name="Hexagon" type="Node2D" unique_id=635082155]
+script = ExtResource("1")
+layout = 2
+k_max = 3

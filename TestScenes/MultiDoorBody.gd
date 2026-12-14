@@ -10,13 +10,16 @@ var route_rng := RandomNumberGenerator.new()
 var start_position := Vector2.ZERO
 var navigator: NavigationAgent2D
 var room := 0
+var destinations: Array[PackedInt32Array] = []
 var target_room := 0
 var destination := Vector2.ZERO
 var speed := 360.0
 var entry_gate := -1
 var exit_gate := -1
 var slot_index := -1
-var registration_order := -1
+var agent_id := 0
+var ticket: PollingArea2D.Dispatcher.Request
+var waypoint := 0
 var slot_position := Vector2.ZERO
 var registered := false
 var completed_trips := 0
@@ -56,7 +59,13 @@ func _ready() -> void:
 
 func choose_destination() -> void:
 	local_path.clear()
-	target_room = (room + 1 + route_rng.randi_range(0, 4)) % 6
+	if destinations.is_empty():
+		# Standalone bodies created by the navigation tests.
+		var count: int = level.interests.size()
+		target_room = (room + 1 + route_rng.randi_range(0, count - 2)) % count
+	else:
+		var options := destinations[room]
+		target_room = options[route_rng.randi_range(0, options.size() - 1)]
 	destination = level.interests[target_room][route_rng.randi_range(0, 1)]
 	navigator.target_position = destination
 	state = State.TRAVEL
@@ -140,13 +149,30 @@ func _physics_process(delta: float) -> void:
 		if (position - gate.center).dot(gate.normal) >= -radius:
 			dispatcher.confirm_entry(self)
 			state = State.CROSS
-			var output: Dictionary = dispatcher.gates[exit_gate]
-			navigator.target_position = output.center - output.normal * 28.0
+			waypoint = 0
+			_set_waypoint()
 			next = position
 	elif state == State.CROSS:
+		var graph := dispatcher.core.graph
 		var output: Dictionary = dispatcher.gates[exit_gate]
-		if (position - output.center).dot(output.normal) < -radius - 2.0 and level.rooms[exit_gate].has_point(position):
-			dispatcher.confirm_exit(self)
+		if waypoint < ticket.path.size() - 1 and position.distance_to(navigator.target_position) < (0.25 if level.junction_yield else 3.25):
+			waypoint += 1
+			_set_waypoint()
+			next = position
+		# The old branch ends at the near side of the junction square.
+		# A turn is safe once the entire disc has crossed that boundary.
+		var cursor := ticket.cursor
+		while cursor < ticket.path.size() - 1:
+			var link: Vector2i = ticket.path[cursor]
+			var junction := graph.points[graph.endpoint(link)]
+			var origin := graph.points[graph.endpoint(Vector2i(link.x, -link.y))]
+			var axis := origin.direction_to(junction)
+			if (position - junction).dot(axis) < radius + 0.25 - level.HALF_PASSAGE:
+				break
+			dispatcher.cleared(self, cursor, false)
+			cursor += 1
+		if cursor == ticket.path.size() - 1 and (position - output.center).dot(output.normal) < -radius - 2.0 and level.rooms[exit_gate].has_point(position):
+			dispatcher.cleared(self, cursor, true)
 			room = exit_gate
 			state = State.TRAVEL
 			navigator.target_position = destination
@@ -166,7 +192,7 @@ func _physics_process(delta: float) -> void:
 		if position.distance_to(goal) > 3.0 and stalled_time > 0.6:
 			_plan_room_detour(goal)
 			stalled_time = 0.0
-		while not local_path.is_empty() and position.distance_to(local_path[0]) < (6.0 if local_path.size() > 1 else 1.5):
+		while not local_path.is_empty() and position.distance_to(local_path[0]) < (6.0 if state != State.ALIGN and local_path.size() > 1 else 1.5):
 			local_path.remove_at(0)
 		if not local_path.is_empty():
 			next = local_path[0]
@@ -174,32 +200,79 @@ func _physics_process(delta: float) -> void:
 	navigator.velocity = (next - position).limit_length(speed * delta) / delta
 	queue_redraw()
 
+func _set_waypoint() -> void:
+	var graph := dispatcher.core.graph
+	if waypoint == ticket.path.size() - 1:
+		var output: Dictionary = dispatcher.gates[exit_gate]
+		navigator.target_position = output.center - output.normal * 28.0
+	else:
+		navigator.target_position = graph.points[graph.endpoint(ticket.path[waypoint])]
+
 ## Local recovery routes around stationary queue bodies; RVO alone can deadlock.
 func _plan_room_detour(goal: Vector2) -> void:
 	var bounds: Rect2 = level.rooms[room].grow(-10.0)
+	# A 10 px grid with a 19 px margin closes a 34 px aisle even when
+	# a 14 px disc can fit. Resolve narrow gaps on the approach to the gate.
+	var fine := state == State.ALIGN
+	var spacing := 3.0 if fine else 10.0
+	var clearance := radius * 2.0 + 0.6 if fine else 19.0
+	var reach := ceili(clearance / spacing)
 	var grid := AStarGrid2D.new()
-	grid.region = Rect2i(Vector2i.ZERO, Vector2i(bounds.size / 10.0) + Vector2i.ONE)
-	grid.cell_size = Vector2(10, 10)
+	grid.region = Rect2i(Vector2i.ZERO, Vector2i(bounds.size / spacing) + Vector2i.ONE)
+	grid.cell_size = Vector2.ONE * spacing
 	grid.offset = bounds.position
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	grid.update()
 	for other in level.bodies:
 		if other == self or not bounds.grow(20.0).has_point(other.position):
 			continue
-		var cell := Vector2i(((other.position - bounds.position) / 10.0).round())
-		for y in range(cell.y - 2, cell.y + 3):
-			for x in range(cell.x - 2, cell.x + 3):
+		var cell := Vector2i(((other.position - bounds.position) / spacing).round())
+		for y in range(cell.y - reach, cell.y + reach + 1):
+			for x in range(cell.x - reach, cell.x + reach + 1):
 				var id := Vector2i(x, y)
-				if grid.is_in_boundsv(id) and grid.get_point_position(id).distance_to(other.position) < 19.0:
+				if grid.is_in_boundsv(id) and grid.get_point_position(id).distance_to(other.position) < clearance:
 					grid.set_point_solid(id)
-	var start := Vector2i(((position - bounds.position) / 10.0).round()).clamp(Vector2i.ZERO, grid.region.size - Vector2i.ONE)
-	var end := Vector2i(((goal - bounds.position) / 10.0).round()).clamp(Vector2i.ZERO, grid.region.size - Vector2i.ONE)
+	var start := Vector2i(((position - bounds.position) / spacing).round()).clamp(Vector2i.ZERO, grid.region.size - Vector2i.ONE)
+	var end := Vector2i(((goal - bounds.position) / spacing).round()).clamp(Vector2i.ZERO, grid.region.size - Vector2i.ONE)
 	grid.set_point_solid(start, false)
 	if not grid.is_point_solid(end):
 		local_path = grid.get_point_path(start, end)
 		if not local_path.is_empty():
 			local_path.remove_at(0)
 			local_path.append(goal)
+
+# Local steering only. A nearer NPC takes the turn first, ties by stable ID.
+# Keep the approach clear while an outgoing disc still overlaps the crossing.
+func _junction_motion(displacement: Vector2) -> Vector2:
+	var graph := dispatcher.core.graph
+	if waypoint < ticket.path.size() - 1:
+		var center := graph.points[graph.endpoint(ticket.path[waypoint])]
+		var distance := position.distance_to(center)
+		if distance < 42.0:
+			for other in dispatcher.inside:
+				if other == self or other.state != State.CROSS:
+					continue
+				var ahead: float = other.position.distance_to(center)
+				if ahead > distance or (ahead == distance and other.agent_id > agent_id):
+					continue
+				if ahead < 22.0 or (other.waypoint < other.ticket.path.size()-1 and other.navigator.target_position == center):
+					return Vector2.ZERO
+			return (center - position).limit_length(speed * step)
+	if waypoint == ticket.path.size() - 1:
+		var gate: Dictionary = dispatcher.gates[exit_gate]
+		if position.distance_to(gate.center) < 32.0:
+			# Pass the exit plane fully, even if a cached navmesh point
+			# coincides with the clearance threshold. Collision stays enabled.
+			return (navigator.target_position - position).limit_length(speed * step)
+	if waypoint > 0:
+		var prev := graph.points[graph.endpoint(ticket.path[waypoint-1])]
+		if position.distance_to(prev) < 30.0:
+			return (navigator.target_position - position).limit_length(speed * step)
+	# A direct turn can bypass a navmesh corner. Never chase that stale
+	# waypoint backwards along the straight segment after leaving the junction.
+	if (next - position).dot(navigator.target_position - position) <= 0.0:
+		return (navigator.target_position - position).limit_length(speed * step)
+	return displacement
 
 func _move(safe_velocity: Vector2) -> void:
 	if step <= 0:
@@ -216,6 +289,15 @@ func _move(safe_velocity: Vector2) -> void:
 		var candidate := position + displacement
 		candidate = candidate.clamp(bounds.position, bounds.end)
 		displacement = candidate - position
+	if state == State.CROSS and level.junction_yield:
+		displacement = _junction_motion(displacement)
+	if state == State.CROSS and ticket.cursor > 0 and not level.is_acute_turn(ticket, waypoint):
+		# Avoidance cannot push the disc back into a released branch.
+		var graph := dispatcher.core.graph
+		var link: Vector2i = ticket.path[ticket.cursor - 1]
+		var end := graph.points[graph.endpoint(link)]
+		var axis := graph.points[graph.endpoint(Vector2i(link.x, -link.y))].direction_to(end)
+		displacement += axis * maxf(0.0, radius + 0.25 - level.HALF_PASSAGE - (position + displacement - end).dot(axis))
 	velocity = displacement / step
 	# Do not let collision sliding redirect the already-clipped step across a gate.
 	var hit := move_and_collide(displacement)

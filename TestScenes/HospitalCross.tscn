@@ -1,0 +1,9 @@
+[gd_scene format=3 uid="uid://dgcytno0itqki"]
+
+[ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
+
+[node name="HospitalCross" type="Node2D" unique_id=434840397]
+script = ExtResource("1")
+layout = 3
+traffic = 2
+k_max = 3

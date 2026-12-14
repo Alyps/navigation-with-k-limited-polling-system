@@ -7,22 +7,27 @@ func _init() -> void:
 
 func run() -> void:
 	var completed := 0
-	for mode in [0, 1]:
+	var layout := 0
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--layout="):
+			layout = arg.get_slice("=",1).to_int()
+	for mode in [0, 1, 2]:
 		var level := Level.new()
+		level.layout = layout
 		level.agent_count = 0
 		level.navigation_mode = mode
 		root.add_child(level)
 		await physics_frame
 		await physics_frame
-		for source in range(6):
-			for target in range(6):
+		for source in level.rooms.size():
+			for target in level.rooms.size():
 				if source == target:
 					continue
 				for corner in range(2):
 					var body := Body.new()
 					body.level = level
 					body.dispatcher = level.dispatcher
-					body.polling_enabled = mode == 1
+					body.polling_enabled = mode != 0
 					body.room = source
 					body.position = level.interests[source][1 - corner]
 					body.speed = 600.0
@@ -42,12 +47,12 @@ func run() -> void:
 					completed += 1
 					body.set_physics_process(false)
 					# The frame may already have reserved the following random trip.
-					if mode == 1:
+					if mode != 0:
 						level.dispatcher.cancel(body)
 					level.bodies.erase(body)
 					body.queue_free()
 					await physics_frame
 		level.queue_free()
 		await physics_frame
-	print("PASS wall routes: %d crossings, all room pairs / both goal corners / both modes, speed=600" % completed)
+	print("PASS wall routes: %d crossings, all room pairs / both goal corners / all three modes, speed=600" % completed)
 	quit()

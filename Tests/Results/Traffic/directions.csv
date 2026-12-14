@@ -1,0 +1,9 @@
+trial,direction,pairs,registered,admitted,exits,wait_mean_s,wait_p95_s
+flow1MainStreetHuba,lower_to_upper,6,105,104,104,18.471,40.567
+flow1MainStreetHuba,upper_to_lower,6,92,72,71,47.229,91.0
+flow1MainStreetHubb,lower_to_upper,6,137,136,135,10.287,20.883
+flow1MainStreetHubb,upper_to_lower,6,124,103,102,29.339,55.75
+flow1HospitalCrossa,left_to_right,16,100,81,81,43.125,67.567
+flow1HospitalCrossa,right_to_left,16,99,84,80,45.552,79.667
+flow1HospitalCrossb,left_to_right,16,163,151,151,20.242,50.3
+flow1HospitalCrossb,right_to_left,16,171,150,143,22.988,53.083

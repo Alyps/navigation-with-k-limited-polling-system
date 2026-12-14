@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://bfxexdpafciqo"
+
+[deps]
+
+files=["res://Tests/Results/MultiDoorRuns.junction.translation", "res://Tests/Results/MultiDoorRuns.agents.translation", "res://Tests/Results/MultiDoorRuns.seed.translation", "res://Tests/Results/MultiDoorRuns.speed.translation", "res://Tests/Results/MultiDoorRuns.k.translation", "res://Tests/Results/MultiDoorRuns.seconds.translation", "res://Tests/Results/MultiDoorRuns.registered.translation", "res://Tests/Results/MultiDoorRuns.admitted.translation", "res://Tests/Results/MultiDoorRuns.exits.translation", "res://Tests/Results/MultiDoorRuns.exits.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.inside.translation", "res://Tests/Results/MultiDoorRuns.unfinished.translation", "res://Tests/Results/MultiDoorRuns.batch.translation", "res://Tests/Results/MultiDoorRuns.extras.translation", "res://Tests/Results/MultiDoorRuns.reservations.translation", "res://Tests/Results/MultiDoorRuns.max.translation", "res://Tests/Results/MultiDoorRuns.gaps.translation", "res://Tests/Results/MultiDoorRuns.dispatch.translation", "res://Tests/Results/MultiDoorRuns.errors.translation"]
+
+source_file="res://Tests/Results/MultiDoorRuns.csv"
+dest_files=["res://Tests/Results/MultiDoorRuns.junction.translation", "res://Tests/Results/MultiDoorRuns.agents.translation", "res://Tests/Results/MultiDoorRuns.seed.translation", "res://Tests/Results/MultiDoorRuns.speed.translation", "res://Tests/Results/MultiDoorRuns.k.translation", "res://Tests/Results/MultiDoorRuns.seconds.translation", "res://Tests/Results/MultiDoorRuns.registered.translation", "res://Tests/Results/MultiDoorRuns.admitted.translation", "res://Tests/Results/MultiDoorRuns.exits.translation", "res://Tests/Results/MultiDoorRuns.exits.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.wait.translation", "res://Tests/Results/MultiDoorRuns.inside.translation", "res://Tests/Results/MultiDoorRuns.unfinished.translation", "res://Tests/Results/MultiDoorRuns.batch.translation", "res://Tests/Results/MultiDoorRuns.extras.translation", "res://Tests/Results/MultiDoorRuns.reservations.translation", "res://Tests/Results/MultiDoorRuns.max.translation", "res://Tests/Results/MultiDoorRuns.gaps.translation", "res://Tests/Results/MultiDoorRuns.dispatch.translation", "res://Tests/Results/MultiDoorRuns.errors.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

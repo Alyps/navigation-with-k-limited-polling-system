@@ -3,5 +3,7 @@
 [ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
 
 [node name="MultiDoorRooms" type="Node2D" unique_id=1853294970]
+editor_description = "Поискать больше подтверждений тому, что мой метод новый и лучше, чем уже было.
+
+Сужающуяся геометрия."
 script = ExtResource("1")
-navigation_mode = 0

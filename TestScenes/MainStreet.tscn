@@ -1,0 +1,14 @@
+[gd_scene format=3 uid="uid://0f28f4dc84oi"]
+
+[ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
+
+[node name="MainStreet" type="Node2D" unique_id=93155905]
+editor_description = "Самый лучший для наглядности
+
+В отчёте - заготовка тестов и какие они будут
+Разработка
+
+"
+script = ExtResource("1")
+layout = 1
+k_max = 3

@@ -1,0 +1,9 @@
+[gd_scene format=3 uid="uid://cjsep7thmjyoy"]
+
+[ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
+
+[node name="MainStreetHub" type="Node2D" unique_id=1663867757]
+script = ExtResource("1")
+layout = 1
+traffic = 1
+k_max = 3

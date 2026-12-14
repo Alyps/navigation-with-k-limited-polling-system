@@ -1,14 +1,29 @@
 @tool
 extends Node2D
-## Six rooms share one protected corridor; geometry is generated from these rectangles.
+const Layout = preload("PassageLayout.gd")
+@export var layout: Layout.Kind = Layout.Kind.ORIGINAL
+enum Traffic { RANDOM, LOWER_UPPER, CROSS_WING }
+## LOWER_UPPER requires MainStreet. CROSS_WING requires Hospital.
+@export var traffic: Traffic = Traffic.RANDOM
+var destinations: Array[PackedInt32Array] = []
+var network: Layout
+var frame := Vector2(1800,1000)
 const BODY = preload("res://TestScenes/MultiDoorBody.gd")
 const PASSAGE_WIDTH := BODY.BODY_RADIUS * 2.0 * 1.5
 const HALF_PASSAGE := PASSAGE_WIDTH / 2.0
-enum NavigationMode { ORDINARY, POLLING }
+enum NavigationMode { ORDINARY, POLLING_A, POLLING_B }
+const Metrics = preload("res://Tests/PollingMetrics.gd")
+var metrics: Metrics
+@export var csv_prefix := ""
+var benchmark := false
+@export var junction_yield := true
+var single_step := false
+var duration := 240.0
+
 ## Choose before starting the scene; changing a running experiment needs a restart.
-@export var navigation_mode: NavigationMode = NavigationMode.POLLING
+@export var navigation_mode: NavigationMode = NavigationMode.POLLING_A
 var polling_enabled := true
-@export_range(30, 50) var agent_count := 40
+@export_range(1, 50) var agent_count := 40
 @export_range(100.0, 800.0) var agent_speed := 360.0
 @export_range(1, 50) var k_max := 5:
 	set(value):
@@ -29,7 +44,7 @@ var doors: Array[Rect2] = [
 var centers: Array[Vector2] = [Vector2(400, 470), Vector2(1400, 470),
 	Vector2(710, 390), Vector2(1130, 390), Vector2(710, 550), Vector2(1130, 550)]
 var normals: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.DOWN, Vector2.UP, Vector2.UP]
-var colors: Array[Color] = [Color("ffca70"), Color("71dbef"), Color("b9a0fa"), Color("f58ca4"), Color("9ee387"), Color("ffa879")]
+var colors: Array[Color] = [Color("ffca70"), Color("71dbef"), Color("b9a0fa"), Color("f58ca4"), Color("9ee387"), Color("ffa879"), Color("c2d975"), Color("fbb2e4")]
 var interests: Array = []
 var dispatcher: PollingArea2D
 var bodies: Array = []
@@ -44,16 +59,42 @@ func outline(rect: Rect2) -> PackedVector2Array:
 	return PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)])
 
 func interest_points(g: int) -> Array[Vector2]:
-	if g < 2:
+	if normals[g].x != 0:
 		return [Vector2(rooms[g].position.x + 30, rooms[g].end.y - 30), rooms[g].end - Vector2(30, 30)]
 	return [Vector2(rooms[g].end.x - 30, rooms[g].position.y + 30), rooms[g].end - Vector2(30, 30)]
 
+func _build_destinations() -> bool:
+	if (traffic == Traffic.LOWER_UPPER and layout != Layout.Kind.MAIN_STREET) or (traffic == Traffic.CROSS_WING and layout != Layout.Kind.HOSPITAL):
+		return false
+	destinations.clear()
+	for source in rooms.size():
+		var options := PackedInt32Array()
+		for offset in range(1,rooms.size()):
+			var target := (source + offset) % rooms.size()
+			if traffic == Traffic.LOWER_UPPER and source != 6 and target != 6:
+				continue
+			if traffic == Traffic.CROSS_WING and (source < 4) == (target < 4):
+				continue
+			options.append(target)
+		destinations.append(options)
+	return true
+
 func _ready() -> void:
+	if layout != Layout.Kind.ORIGINAL:
+		network = Layout.new(layout, HALF_PASSAGE)
+		rooms = network.rooms
+		centers = network.gates
+		normals = network.normals
+		frame = network.frame
 	if Engine.is_editor_hint():
 		return
 	for argument in OS.get_cmdline_user_args():
-		if argument.begins_with("--agents="):
-			agent_count = clampi(argument.get_slice("=", 1).to_int(), 30, 50)
+		if argument == "--no-yield":
+			junction_yield = false
+		elif argument == "--benchmark":
+			benchmark = true
+		elif argument.begins_with("--agents="):
+			agent_count = clampi(argument.get_slice("=", 1).to_int(), 1, 50)
 		elif argument.begins_with("--seed="):
 			random_seed = argument.get_slice("=", 1).to_int()
 		elif argument.begins_with("--speed="):
@@ -62,23 +103,33 @@ func _ready() -> void:
 			k_max = argument.get_slice("=", 1).to_int()
 		elif argument == "--mode=ordinary":
 			navigation_mode = NavigationMode.ORDINARY
-		elif argument == "--mode=polling":
-			navigation_mode = NavigationMode.POLLING
-	polling_enabled = navigation_mode == NavigationMode.POLLING
+		elif argument == "--mode=b":
+			navigation_mode = NavigationMode.POLLING_B
+		elif argument.begins_with("--csv="):
+			csv_prefix = argument.trim_prefix("--csv=")
+		elif argument.begins_with("--seconds="):
+			duration = maxf(1, argument.get_slice("=", 1).to_float())
+		elif argument in ["--mode=polling", "--mode=a"]:
+			navigation_mode = NavigationMode.POLLING_A
+	if not _build_destinations():
+		push_error("Traffic scenario does not match the layout")
+		get_tree().quit(1)
+		return
+	polling_enabled = navigation_mode != NavigationMode.ORDINARY
 	seed(random_seed)
 	smoke = "--multi-door-smoke" in OS.get_cmdline_user_args()
 	_build_navigation_and_walls()
 	dispatcher = PollingArea2D.new()
 	dispatcher.name = "CorridorDispatcher"
 	var definitions: Array[Dictionary] = []
-	for g in range(6):
+	for g in rooms.size():
 		var tangent := normals[g].orthogonal()
 		var slots: Array[Vector2] = []
 		# Waiting pockets are to one side of the door, leaving its centerline free.
 		for depth in range(7):
 			for column in range(3):
 				var point: Vector2
-				if g < 2:
+				if normals[g].x != 0:
 					point = centers[g] - normals[g] * (40.0 + depth * 34.0) + Vector2(0, -110 + column * 40)
 				else:
 					point = centers[g] - normals[g] * (35.0 + depth * 34.0) + Vector2(-120 + column * 40, 0)
@@ -91,14 +142,35 @@ func _ready() -> void:
 			marker.name = "Room%d_Interest%d" % [g + 1, j + 1]
 			marker.position = interests[g][j]
 			add_child(marker)
-	dispatcher.configure(definitions)
+	var vertices: Array[Vector2] = centers.duplicate()
+	var links: Array[Vector2i]
+	if network:
+		vertices.append_array(network.nodes)
+		links = network.links
+	else:
+		vertices.append(Vector2(centers[2].x, centers[0].y))
+		vertices.append(Vector2(centers[3].x, centers[0].y))
+		links = [Vector2i(0,6), Vector2i(6,7), Vector2i(7,1),
+			Vector2i(2,6), Vector2i(3,7), Vector2i(4,6), Vector2i(5,7)]
+	dispatcher.configure(definitions, PollingArea2D.Graph.new(vertices, links, rooms.size()), navigation_mode == NavigationMode.POLLING_B)
+	if polling_enabled:
+		metrics = Metrics.new(dispatcher.core, csv_prefix)
+	process_physics_priority = 200
 	dispatcher.k_max = k_max
 	add_child(dispatcher)
 	dispatcher.set_physics_process(polling_enabled)
+	var keys := Node.new()
+	keys.process_mode = Node.PROCESS_MODE_ALWAYS
+	keys.set_script(preload("MultiDoorKeys.gd"))
+	add_child(keys)
 	var camera := Camera2D.new()
-	camera.position = Vector2(900, 440)
+	camera.position = frame * 0.5 if network else Vector2(900, 440)
 	var viewport_size := get_viewport_rect().size
-	camera.zoom = Vector2.ONE * minf(viewport_size.x / 1800.0, viewport_size.y / 1000.0)
+	camera.zoom = Vector2.ONE * minf(viewport_size.x / frame.x, viewport_size.y / frame.y)
+	if network:
+		var headroom := 70.0
+		camera.zoom = Vector2.ONE * minf(viewport_size.x / frame.x, maxf(1, viewport_size.y - headroom) / frame.y)
+		camera.position.y -= headroom * 0.5 / camera.zoom.y
 	add_child(camera)
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
@@ -112,52 +184,70 @@ func _ready() -> void:
 		var body := CharacterBody2D.new()
 		body.set_script(BODY)
 		body.name = "Agent%02d" % i
+		body.agent_id = i
 		body.level = self
 		body.dispatcher = dispatcher
 		body.polling_enabled = polling_enabled
+		body.destinations = destinations
 		body.route_seed = random_seed + i * 1000003
-		body.room = i % 6
+		body.room = i % rooms.size()
 		body.speed = agent_speed
-		body.color = colors[i % 6]
-		var local_index := i / 6
-		body.position = rooms[i % 6].position + Vector2(45 + (local_index % 4) * 58, 95 + (local_index / 4) * 65)
+		body.color = colors[i % rooms.size()]
+		var local_index := i / rooms.size()
+		var start_y := 55 if layout == Layout.Kind.DIAMOND else 95
+		body.position = rooms[body.room].position + Vector2(45 + (local_index % 4) * 58, start_y + (local_index / 4) * 65)
 		add_child(body)
 		bodies.append(body)
 	queue_redraw()
 
 func _build_navigation_and_walls() -> void:
-	var floor_rects: Array[Rect2] = rooms.duplicate()
-	floor_rects.append(corridor)
-	floor_rects.append_array(doors)
-	# Merge touching floor rectangles before baking and building the boundary walls.
-	var merged := outline(corridor)
-	var remaining := floor_rects.duplicate()
-	remaining.erase(corridor)
+	var remaining: Array[PackedVector2Array] = []
+	var holes: Array[PackedVector2Array] = []
+	if network:
+		remaining.append_array(network.floor_parts)
+		holes = network.holes
+	else:
+		remaining.append(outline(corridor))
+		for door in doors:
+			remaining.append(outline(door))
+	for room in rooms:
+		remaining.append(outline(room))
+	var merged: PackedVector2Array = remaining.pop_front()
 	while not remaining.is_empty():
 		var changed := false
-		for rect in remaining:
-			var union := Geometry2D.merge_polygons(merged, outline(rect))
+		for part in remaining:
+			var union := Geometry2D.merge_polygons(merged, part)
 			if union.size() == 1:
 				merged = union[0]
-				remaining.erase(rect)
+				remaining.erase(part)
 				changed = true
 				break
-		assert(changed, "Disconnected test floor")
+		if not changed:
+			push_error("Disconnected floor")
+			return
 	var source := NavigationMeshSourceGeometryData2D.new()
 	source.add_traversable_outline(merged)
+	for hole in holes:
+		source.add_obstruction_outline(hole)
 	var polygon := NavigationPolygon.new()
-	polygon.agent_radius = BODY.BODY_RADIUS + 2.0
-	NavigationServer2D.bake_from_source_geometry_data(polygon, source)
+	if holes.is_empty():
+		polygon.agent_radius = BODY.BODY_RADIUS + 2.0
+		NavigationServer2D.bake_from_source_geometry_data(polygon, source)
+	else:
+		polygon = network.strip_mesh(BODY.BODY_RADIUS + 2.0)
 	var region := NavigationRegion2D.new()
 	region.navigation_polygon = polygon
 	add_child(region)
-	# The navmesh and physics walls do not automatically constrain RVO velocities.
-	# A clockwise boundary keeps avoidance agents INSIDE the walkable floor.
+	_add_boundary(merged, true)
+	for hole in holes:
+		_add_boundary(hole, false)
+
+func _add_boundary(merged: PackedVector2Array, outer: bool) -> void:
 	var avoidance_outline := merged.duplicate()
-	if not Geometry2D.is_polygon_clockwise(avoidance_outline):
+	if Geometry2D.is_polygon_clockwise(avoidance_outline) != outer:
 		avoidance_outline.reverse()
 	var boundary := NavigationObstacle2D.new()
-	boundary.name = "AvoidanceWalls"
+	boundary.name = "AvoidanceWalls" if outer else "Island"
 	boundary.vertices = avoidance_outline
 	boundary.avoidance_enabled = true
 	boundary.avoidance_layers = 1
@@ -173,38 +263,68 @@ func _build_navigation_and_walls() -> void:
 		shape.shape = segment
 		wall.add_child(shape)
 
+func is_acute_turn(ticket: PollingArea2D.Dispatcher.Request, waypoint: int) -> bool:
+	# An acute fork can legitimately leave the half-plane of the previous edge.
+	if layout not in [Layout.Kind.HEXAGON, Layout.Kind.DIAMOND] or waypoint == 0 or ticket.cursor != waypoint:
+		return false
+	var graph := dispatcher.core.graph
+	var link: Vector2i = ticket.path[waypoint-1]
+	var pivot := graph.points[graph.endpoint(link)]
+	var back := graph.points[graph.endpoint(Vector2i(link.x,-link.y))] - pivot
+	var ahead := graph.points[graph.endpoint(ticket.path[waypoint])] - pivot
+	return back.dot(ahead) > 0.0
+
+func _gate_label(index: int) -> String:
+	if index < 0:
+		return "-"
+	return "ABCD"[index] if layout == Layout.Kind.DIAMOND else str(index + 1)
+
 func _physics_process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
+	if single_step:
+		single_step = false
+		get_tree().paused = true
 	elapsed += delta
 	if not polling_enabled:
 		_update_ordinary_mode()
 		return
+	var core := dispatcher.core
+	metrics.sample(dispatcher.cost_us)
 	max_inside = maxi(max_inside, dispatcher.inside.size())
 	var counts: PackedStringArray = []
-	for g in range(6):
-		counts.append("%d:%d" % [g + 1, dispatcher.queues[g].size()])
-	label.text = "POLLING | %d agents | speed %.0f | K=%d | R restart\nTrips %d | %.1fs | active entry %d | batch left %d\nQueues %s\nInside %d | peak %d | current batch %d | K changes apply next batch" % [agent_count, agent_speed, k_max, trips, elapsed, dispatcher.active + 1, dispatcher.pending.size(), "  ".join(counts), dispatcher.inside.size(), max_inside, dispatcher.visit_size]
+	for g in rooms.size():
+		counts.append("%s:%d" % [_gate_label(g), core.queues[g].size()])
+	label.text = "Polling %s   K=%d   %d NPC   %.1fs   Trips %d   Exits %d   |   Space pause   N step   R reset\n%s   Last %s   Main %s   Plan %d + %d   Conflicts %d   Active %d   Inside %d (peak %d)\nFIFO   %s     Edge labels: active / planned" % [
+		"B" if core.extended else "A", k_max, agent_count, elapsed, trips, metrics.crossings.size(),
+		"IDLE" if core.main < 0 else "WAITING", _gate_label(core.last), _gate_label(core.main), core.primary_size, core.plan.size() - core.primary_size,
+		core.conflict_count, core.active.size(), dispatcher.inside.size(), max_inside, "  ".join(counts)]
+	if traffic != Traffic.RANDOM:
+		label.text += "     " + Traffic.keys()[traffic]
 	for body in dispatcher.inside:
+		if not destinations[body.entry_gate].has(body.exit_gate):
+			_fail("Disallowed physical route")
 		observed_pairs[Vector2i(body.entry_gate, body.exit_gate)] = true
-		if body.entry_gate != dispatcher.active:
-			_fail("An agent from another entrance is inside")
-	if dispatcher.inside.size() + dispatcher.pending.size() + int(dispatcher.permitted != null) > dispatcher.visit_size:
-		_fail("Fixed batch size exceeded")
+		if body.ticket == null or not core.active.has(body.ticket.token):
+			_fail("Missing admission")
+	if (smoke or benchmark) and (core.errors or not core.valid()):
+		_fail("Reservation invariant failed")
+		return
 	for body in bodies:
 		if body.state in [body.State.TRAVEL, body.State.QUEUE, body.State.WAIT]:
 			if not rooms[body.room].grow(0.1).has_point(body.position):
 				_fail("Unauthorized room exit: %s room=%d state=%d position=%s" % [body.name, body.room, body.state, body.position])
 	queue_redraw()
-	if smoke and elapsed >= 240.0:
-		if (k_max == 1 and max_inside != 1) or (k_max > 1 and max_inside < 2):
-			_fail("Expected occupancy for K=%d, observed peak=%d" % [k_max, max_inside])
+	if (smoke or benchmark) and core.tick >= roundi(duration * Engine.physics_ticks_per_second):
+		if benchmark:
+			print("RESULT mode=", "B" if core.extended else "A", " exits=", metrics.crossings.size(), " max_gap_ticks=", metrics.max_gap)
+			get_tree().quit()
 			return
 		var minimum_trips := 1000000
 		for body in bodies:
 			minimum_trips = mini(minimum_trips, body.completed_trips)
-		if minimum_trips < 2 or dispatcher.completed.min() < 2 or observed_pairs.size() < 12:
-			print("active=", dispatcher.active, " pending=", dispatcher.pending, " permit=", dispatcher.permitted, " inside=", dispatcher.inside)
+		if duration >= 240 and agent_count >= 10 and (minimum_trips < 2 or Array(dispatcher.completed).min() < 2 or observed_pairs.size() < 12):
+			print("active=", core.last, " pending=", core.plan.size(), " conflicts=", core.conflicts, " inside=", dispatcher.inside)
 			for body in bodies:
 				print(body.name, " state=", body.state, " pos=", body.position, " next=", body.next, " slot=", body.slot_position, " entry=", body.entry_gate, " exit=", body.exit_gate)
 			_fail("Insufficient progress: min trips %d, completions %s, pairs %d" % [minimum_trips, dispatcher.completed, observed_pairs.size()])
@@ -221,6 +341,13 @@ func _update_ordinary_mode() -> void:
 		var in_passage := corridor.has_point(body.position)
 		for door in doors:
 			in_passage = in_passage or door.has_point(body.position)
+		if network:
+			in_passage = false
+			for part in network.floor_parts:
+				in_passage = in_passage or Geometry2D.is_point_in_polygon(body.position, part)
+			for hole in network.holes:
+				if Geometry2D.is_point_in_polygon(body.position, hole):
+					in_passage = false
 		occupied += int(in_passage)
 		if body.state != body.State.TRAVEL:
 			_fail("Ordinary agent entered a polling state")
@@ -228,11 +355,11 @@ func _update_ordinary_mode() -> void:
 	label.text = "ORDINARY NAVIGATION | %d agents | speed %.0f | R restart\nTrips %d | %.1fs | bodies in passages %d | peak %d\nNavigationAgent2D + avoidance | no queues or admission | K not used" % [agent_count, agent_speed, trips, elapsed, occupied, max_inside]
 	queue_redraw()
 	if smoke and elapsed >= 240.0:
-		for g in range(6):
-			if not dispatcher.queues[g].is_empty() or not dispatcher.reservations[g].is_empty() or dispatcher.visits[g] != 0:
+		for g in rooms.size():
+			if not dispatcher.core.queues[g].is_empty() or not dispatcher.reservations[g].is_empty() or dispatcher.core.visits[g] != 0:
 				_fail("Ordinary mode used the dispatcher")
 				return
-		if moved != agent_count or max_inside == 0 or not dispatcher.inside.is_empty() or dispatcher.permitted != null:
+		if moved != agent_count or max_inside == 0 or not dispatcher.inside.is_empty() or not dispatcher.core.active.is_empty():
 			_fail("Ordinary mode did not freely reach the passages")
 			return
 		# Congestion is an experiment outcome, not a failing wiring test.
@@ -241,19 +368,66 @@ func _update_ordinary_mode() -> void:
 
 func _fail(message: String) -> void:
 	push_error(message)
-	if smoke:
+	if smoke or benchmark:
 		get_tree().quit(1)
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
-		get_tree().reload_current_scene()
+func handle_keys(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_R:
+				get_tree().paused = false
+				get_tree().reload_current_scene()
+			KEY_SPACE:
+				get_tree().paused = not get_tree().paused
+			KEY_N:
+				if get_tree().paused:
+					single_step = true
+					get_tree().paused = false
+
+func _exit_tree() -> void:
+	if metrics != null:
+		metrics.save(k_max, agent_count, random_seed, agent_speed, junction_yield, Traffic.keys()[traffic])
+
+func _draw_edges() -> void:
+	var core := dispatcher.core
+	for i in core.graph.edges.size():
+		var pair := core.graph.edges[i]
+		var a := core.graph.points[pair.x]
+		var b := core.graph.points[pair.y]
+		var active := core.current.counts[i]
+		var planned := core.pending.counts[i]
+		var tint := Color("9baebc")
+		if core.conflicts[i]:
+			tint = Color("ff6262")
+		elif active:
+			tint = Color("60efad")
+		elif planned:
+			tint = Color("79dcff")
+		var mid := (a+b)*0.5
+		var axis := a.direction_to(b)
+		var side := axis.orthogonal()
+		draw_line(a, b, tint, 2.0)
+		if active or planned:
+			var forward := axis * signi(active if active else planned)
+			draw_polyline(PackedVector2Array([mid-forward*9+side*6,mid,mid-forward*9-side*6]),tint,3.0)
+		var offset := Vector2(-30,-18) if absf(axis.x) > 0.7 else Vector2(18,6)
+		draw_string(ThemeDB.fallback_font, mid+offset, "%+d / %+d" % [active, planned], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, tint)
+	for r in core.plan:
+		if r.source != core.main:
+			draw_circle(centers[r.source], 16.0, Color.SKY_BLUE, false, 3.0)
 
 func _draw() -> void:
-	draw_rect(Rect2(0, 0, 1800, 940), Color("18222e"))
-	draw_rect(corridor, Color("536679"))
-	for door in doors:
-		draw_rect(door, Color("536679"))
-	for g in range(6):
+	draw_rect(Rect2(Vector2.ZERO, frame), Color("18222e"))
+	if network:
+		for part in network.floor_parts:
+			draw_colored_polygon(part, Color("536679"))
+		for hole in network.holes:
+			draw_colored_polygon(hole, Color("18222e"))
+	else:
+		draw_rect(corridor, Color("536679"))
+		for door in doors:
+			draw_rect(door, Color("536679"))
+	for g in rooms.size():
 		draw_rect(rooms[g], Color("2c3c4d"))
 		draw_rect(rooms[g], colors[g].darkened(0.5), false, 2.0)
 		for point in interest_points(g):
@@ -262,10 +436,19 @@ func _draw() -> void:
 			draw_line(point - Vector2(0, 5), point + Vector2(0, 5), colors[g], 2.0)
 		var tangent := normals[g].orthogonal()
 		var tint := colors[g]
-		if dispatcher != null and dispatcher.active == g:
-			tint = Color.WHITE
+		if dispatcher != null and dispatcher.core.main == g:
+			tint = Color.GOLD
 		draw_line(centers[g] - tangent * HALF_PASSAGE, centers[g] + tangent * HALF_PASSAGE, tint, 4.0)
-		draw_string(ThemeDB.fallback_font, rooms[g].position + Vector2(12, -10), "ROOM %d" % (g + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, colors[g])
+		draw_string(ThemeDB.fallback_font, rooms[g].position + Vector2(12, -10), "ROOM " + _gate_label(g), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, colors[g])
 		if dispatcher != null:
 			for body in dispatcher.reservations[g]:
 				draw_circle(body.slot_position, 9.0, Color(colors[g], 0.35), false, 1.0)
+	if dispatcher != null and polling_enabled:
+		_draw_edges()
+	if layout == Layout.Kind.DIAMOND:
+		for i in network.nodes.size():
+			var center := network.nodes[i]
+			var offset: Vector2 = [Vector2(-30,-20),Vector2(14,32),Vector2(-30,-18),Vector2(14,-20)][i]
+			draw_string(ThemeDB.fallback_font,center+offset,"XYZW"[i],HORIZONTAL_ALIGNMENT_LEFT,-1,26,Color.WHITE)
+		for g in centers.size():
+			draw_string(ThemeDB.fallback_font,centers[g]-normals[g]*45+Vector2(-10,-16),_gate_label(g),HORIZONTAL_ALIGNMENT_LEFT,-1,26,colors[g])

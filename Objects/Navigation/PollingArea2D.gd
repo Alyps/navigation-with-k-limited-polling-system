@@ -1,27 +1,29 @@
 class_name PollingArea2D
 extends Node2D
-## N-entry, fixed-batch FIFO dispatcher. Up to K members share the corridor.
-@export_range(1, 128) var k_max := 5
-var gates: Array[Dictionary] = []
-var queues: Array = []
-var reservations: Array = []
-var pending: Array = []
-var permitted: Node2D
-var inside: Array = []
-var active := -1
-var previous := -1
-var visits: Array[int] = []
-var completed: Array[int] = []
-var serial := 0
-var visit_size := 0
+const Dispatcher = preload("PollingDispatcher.gd")
+const Gate = preload("PollingGate.gd")
+const Graph = preload("PollingGraph.gd")
+var core: Dispatcher
+var k_max := 5
+var gates: Array[Dictionary]
+var controls: Array[Gate] = []
+var reservations := []
+var inside := []
+var completed := PackedInt32Array()
+var actors := {}
+var arrivals := []
+var moves := []
+var entries := []
+var cost_us := 0
 
-func configure(definitions: Array[Dictionary]) -> void:
+func configure(definitions: Array[Dictionary], graph: Graph, extended: bool) -> void:
 	gates = definitions
+	core = Dispatcher.new(graph, extended)
+	core.event.connect(_on_event)
 	for gate in gates:
-		queues.append([])
+		controls.append(Gate.new())
 		reservations.append([])
-		visits.append(0)
-		completed.append(0)
+	completed.resize(gates.size())
 	process_physics_priority = 100
 
 ## Ordered segment intersections detect intent even if no path vertex is inside.
@@ -45,13 +47,11 @@ func detect(path: PackedVector2Array) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func reserve(body: Node2D, entry: int, exit_gate: int) -> bool:
-	if entry < 0 or exit_gate < 0 or entry == exit_gate:
+	if core.graph.route(entry, exit_gate).is_empty() or actors.has(body.agent_id):
 		return false
-	for list in reservations:
-		if list.has(body):
-			return false
-	if inside.has(body) or reservations[entry].size() >= gates[entry].slots.size():
+	if reservations[entry].size() >= gates[entry].slots.size():
 		return false
+	actors[body.agent_id] = body
 	var used: Array[int] = []
 	for other in reservations[entry]:
 		used.append(other.slot_index)
@@ -65,65 +65,59 @@ func reserve(body: Node2D, entry: int, exit_gate: int) -> bool:
 	return true
 
 func arrive(body: Node2D) -> void:
-	if not reservations[body.entry_gate].has(body) or queues[body.entry_gate].has(body):
-		return
-	body.registration_order = serial
-	serial += 1
-	queues[body.entry_gate].append(body)
+	if reservations[body.entry_gate].has(body) and not arrivals.has(body.agent_id):
+		arrivals.append(body.agent_id)
 
 func cancel(body: Node2D) -> bool:
-	if inside.has(body):
+	var id: int = body.agent_id
+	if actors.get(id) != body or (core.requests.has(id) and not core.cancel(id)):
 		return false
-	# Controller must stop first, before a permit can be revoked.
 	body.halt()
-	if permitted == body:
-		permitted = null
-	pending.erase(body)
-	for g in range(gates.size()):
-		queues[g].erase(body)
-		reservations[g].erase(body)
+	arrivals.erase(id)
+	actors.erase(id)
+	reservations[body.entry_gate].erase(body)
 	return true
 
-func confirm_entry(body: Node2D) -> void:
-	assert(permitted == body)
-	permitted = null
-	queues[active].erase(body)
-	reservations[active].erase(body)
-	inside.append(body)
+func _on_event(kind: String, r: Dispatcher.Request, _step: int) -> void:
+	if kind == "admit":
+		var body: Node2D = actors[r.agent]
+		body.ticket = r
+		controls[r.source].waiting.append(body)
 
-func confirm_exit(body: Node2D) -> void:
-	assert(inside.has(body))
-	inside.erase(body)
-	completed[body.entry_gate] += 1
+func confirm_entry(body: Node2D) -> void:
+	controls[body.entry_gate].entered(body)
+	reservations[body.entry_gate].erase(body)
+	inside.append(body)
+	entries.append(body.ticket.token)
+
+func cleared(body: Node2D, step: int, exiting: bool) -> void:
+	moves.append([body.ticket.token, step, exiting])
 
 func _physics_process(_delta: float) -> void:
-	if active != -1 and pending.is_empty() and permitted == null and inside.is_empty():
-		previous = active
-		active = -1
-	if active == -1:
-		if previous == -1:
-			var earliest := 9223372036854775807
-			for g in range(gates.size()):
-				if not queues[g].is_empty() and queues[g][0].registration_order < earliest:
-					earliest = queues[g][0].registration_order
-					active = g
-		else:
-			for offset in range(1, gates.size() + 1):
-				var g := (previous + offset) % gates.size()
-				if not queues[g].is_empty():
-					active = g
-					break
-		if active == -1:
-			return
-		# Fixed parking cells avoid physical swaps. FIFO is the order of requests,
-		# not spatial order: each chosen body leaves its own cell for the gate.
-		pending = queues[active].slice(0, mini(maxi(1, k_max), queues[active].size()))
-		visit_size = pending.size()
-		visits[active] += 1
-	# Confirmation of entry releases the next member, not confirmation of exit.
-	# The fixed batch bounds occupancy; one outstanding permit preserves entry order.
-	if not pending.is_empty() and permitted == null:
-		var body: Node2D = pending[0]
-		if body.ready_for_entry():
-			permitted = pending.pop_front()
-			permitted.grant_entry()
+	core.tick += 1
+	var start := Time.get_ticks_usec()
+	moves.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	for move in moves:
+		core.clear_edge(move[0], move[1])
+		if move[2]:
+			var r: Dispatcher.Request = core.active[move[0]]
+			if core.finish(move[0]):
+				var body: Node2D = actors[r.agent]
+				inside.erase(body)
+				actors.erase(r.agent)
+				completed[r.source] += 1
+				body.ticket = null
+	moves.clear()
+	entries.sort()
+	for token in entries:
+		core.enter(token)
+	entries.clear()
+	arrivals.sort()
+	for id in arrivals:
+		var body: Node2D = actors[id]
+		core.register(id, body.entry_gate, body.exit_gate)
+	arrivals.clear()
+	core.dispatch(k_max)
+	cost_us = Time.get_ticks_usec() - start
+	for i in gates.size():
+		controls[i].launch(gates[i])
