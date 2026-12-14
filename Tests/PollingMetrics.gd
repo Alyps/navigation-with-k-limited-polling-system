@@ -81,8 +81,11 @@ func save(k: int, agents: int, seed_value: int, speed: float, yielding: bool, tr
 		return
 	waits.sort()
 	var seconds := float(core.tick) / hz
-	file.store_csv_line(["mode","junction_yield","agents","seed","speed","k_final","seconds","registered","admitted","exits","exits_s","wait_mean_s","wait_p50_s","wait_p95_s","wait_max_s","inside_mean_s","unfinished_fraction","batch_mean","extras_mean","reservations_mean","max_gap_s","gaps_5s","dispatch_us_tick","errors","traffic","hz"])
+	var limits := PackedInt32Array()
+	for gate in core.queues.size():
+		limits.append(core.limit_for(gate, k))
+	file.store_csv_line(["mode","junction_yield","agents","seed","speed","k_final","seconds","registered","admitted","exits","exits_s","wait_mean_s","wait_p50_s","wait_p95_s","wait_max_s","inside_mean_s","unfinished_fraction","batch_mean","extras_mean","reservations_mean","max_gap_s","gaps_5s","dispatch_us_tick","errors","traffic","hz","k_per_gate_final","service_order","k_max_b_final"])
 	file.store_csv_line(PackedStringArray(["B" if core.extended else "A",yielding,agents,seed_value,speed,k,seconds,registered,waits.size(),crossings.size(),crossings.size()/seconds,
 		_mean(waits),_percentile(0.5),_percentile(0.95),_percentile(1.0),_mean(crossings),float(registered-crossings.size())/maxi(1,registered),
-		float(primary+extras)/maxi(1,batches),float(extras)/maxi(1,batches),float(reservations)/core.tick,float(max_gap)/hz,stalls,float(cpu)/core.tick,core.errors,traffic,hz]))
+		float(primary+extras)/maxi(1,batches),float(extras)/maxi(1,batches),float(reservations)/core.tick,float(max_gap)/hz,stalls,float(cpu)/core.tick,core.errors,traffic,hz,str(limits),str(core.service_order()),core.k_max_b if core.extended else ""]))
 	file.close()

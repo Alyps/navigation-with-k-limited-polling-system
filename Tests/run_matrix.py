@@ -9,11 +9,13 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def direction_stats(prefix, row):
+def direction_stats(prefix, row, scene):
     """Report registration-to-admission waits separately for each side."""
     hub = row.get("traffic") == "LOWER_UPPER"
     if not hub and row.get("traffic") != "CROSS_WING":
         return []
+    hall = scene == "GrandHall"
+    split = 6 if hub and not hall else 4
     labels = ("lower_to_upper", "upper_to_lower") if hub else ("left_to_right", "right_to_left")
     registered = [{}, {}]
     waits = [[], []]
@@ -23,8 +25,8 @@ def direction_stats(prefix, row):
     with Path(prefix + "_events.csv").open(encoding="utf-8", newline="") as stream:
         for event in csv.DictReader(stream):
             src, dst = int(event["source"]), int(event["target"])
-            side = int(src >= (6 if hub else 4))
-            if side == int(dst >= (6 if hub else 4)):
+            side = int(src >= split)
+            if side == int(dst >= split):
                 raise ValueError(f"Forbidden trip {src}->{dst} in {prefix}")
             token, tick = event["token"], int(event["tick"])
             kind = event["event"]
@@ -33,8 +35,11 @@ def direction_stats(prefix, row):
                 seen[side].add((src, dst))
             elif kind == "admit":
                 waits[side].append((tick - registered[side][token]) / int(row["hz"]))
-            elif kind == "clear" and int(event["edge"]) == 12:
-                # The last edge is the upper door or the bridge in these two layouts.
+            elif kind == "clear":
+                # GrandHall has six street edges followed by seven gate edges.
+                bottleneck = 6 + max(src, dst) if hall else 12
+                if int(event["edge"]) != bottleneck:
+                    continue
                 positive = bool(side) if hub else not side
                 if int(event["sign"]) != (1 if positive else -1) or token in cleared:
                     raise ValueError(f"Invalid bottleneck traversal in {prefix}, token {token}")
@@ -68,9 +73,10 @@ def main():
                         shutil.which("godot.windows.opt.tools.64.exe"))
     parser.add_argument("--out", type=Path, default=ROOT / ".godot" / "polling")
     parser.add_argument("--scenes", nargs="+", default=["MultiDoorRooms"],
-                        choices=["MultiDoorRooms", "MainStreet", "Hexagon", "Hospital", "MainStreetHub", "HospitalCross", "Diamond"])
+                        choices=["MultiDoorRooms", "MainStreet", "Hexagon", "Hospital", "MainStreetHub", "HospitalCross", "Diamond", "GrandHall"])
     parser.add_argument("--agents", type=int, nargs="+", default=[10, 20, 30, 40, 50])
     parser.add_argument("--k", type=int, nargs="+", default=[1, 2, 3, 5, 10])
+    parser.add_argument("--k-max-b", type=int, default=5, help="Polling B limit, negative for unlimited")
     parser.add_argument("--seeds", type=int, nargs="+", default=list(range(10)))
     parser.add_argument("--seconds", type=int, default=240)
     parser.add_argument("--no-yield", action="store_true")
@@ -83,14 +89,15 @@ def main():
     directions = []
     for scene, n, k, seed, mode in product(args.scenes, args.agents, args.k, args.seeds, "ab"):
         name = f"{scene}_{mode}_n{n}_k{k}_seed{seed}_s{args.seconds}_yield{int(not args.no_yield)}"
+        name += f"_kb{args.k_max_b}" if mode == "b" else "_primary"
         prefix = (out / name).as_posix()
         summary = Path(prefix + "_summary.csv")
         if not summary.exists():
             command = [args.godot, "--headless", "--fixed-fps", "60", "--log-file",
                        prefix + ".log", "--quit-after", str(args.seconds * 60 + 120),
-                       f"res://TestScenes/{scene}.tscn", "--", "--benchmark",
+                       "res://TestScenes/MultiDoorRooms.tscn", "--", f"--scene={scene}", "--benchmark",
                        f"--mode={mode}", f"--agents={n}", f"--seed={seed}", f"--k={k}",
-                       f"--seconds={args.seconds}", "--speed=360", f"--csv={prefix}"]
+                       f"--k-max-b={args.k_max_b}", f"--seconds={args.seconds}", "--speed=360", f"--csv={prefix}"]
             if args.no_yield:
                 command.append("--no-yield")
             subprocess.run(command, cwd=ROOT, check=True, timeout=max(90, 3 * args.seconds))
@@ -99,7 +106,7 @@ def main():
         if (float(row["seconds"]) != args.seconds or int(row["errors"]) or
                 "ERROR:" in Path(prefix + ".log").read_text(encoding="utf-8")):
             raise RuntimeError(f"Invalid trial: {name}. Inspect the log and retry in a fresh directory.")
-        directions.extend(direction_stats(prefix, row))
+        directions.extend(direction_stats(prefix, row, scene))
         records.append({"scene": scene, **row})
         print(name, "exits", row["exits"], "max gap", row["max_gap_s"], flush=True)
     write_rows(out / "matrix.csv", records)

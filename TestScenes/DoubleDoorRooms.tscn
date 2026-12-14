@@ -1,7 +1,7 @@
-[gd_scene format=3 uid="uid://bwsrhjc84syl5"]
+[gd_scene format=3 uid="uid://dy5cpno5sqn13"]
 
-[ext_resource type="Script" uid="uid://24p68y2uludd" path="res://ResearchLevel.gd" id="1"]
-[ext_resource type="PackedScene" uid="uid://tbsng7cs1k8g" path="res://Objects/Wall/Wall.tscn" id="2"]
+[ext_resource type="Script" path="res://ResearchLevel.gd" id="1"]
+[ext_resource type="PackedScene" uid="uid://bpttq57baa6pd" path="res://Objects/Wall/Wall.tscn" id="2"]
 [ext_resource type="PackedScene" path="res://Objects/Camera/ResearchCamera.tscn" id="3"]
 
 [sub_resource type="NavigationPolygon" id="Room"]
@@ -165,4 +165,3 @@ position = Vector2(1040, 648)
 [node name="ResearchCamera" parent="." unique_id=1221349332 instance=ExtResource("3")]
 position = Vector2(536, 356)
 zoom = Vector2(0.83, 0.83)
-

@@ -1,5 +1,7 @@
 extends CharacterBody2D
 const BODY_RADIUS := 7.0
+const JOIN_DISTANCE := 12.0
+const SLOT_TOLERANCE := 3.0
 enum State { TRAVEL, QUEUE, WAIT, ALIGN, ENTER, CROSS }
 var state := State.TRAVEL
 var level: Node2D
@@ -66,7 +68,7 @@ func choose_destination() -> void:
 	else:
 		var options := destinations[room]
 		target_room = options[route_rng.randi_range(0, options.size() - 1)]
-	destination = level.interests[target_room][route_rng.randi_range(0, 1)]
+	destination = level.interests[target_room][route_rng.randi_range(0, level.interests[target_room].size() - 1)]
 	navigator.target_position = destination
 	state = State.TRAVEL
 	registered = false
@@ -81,7 +83,7 @@ func assign_slot(index: int, point: Vector2) -> void:
 	navigator.target_position = point
 
 func ready_for_entry() -> bool:
-	return registered and position.distance_to(slot_position) < 3.0
+	return registered and slot_index == 0 and position.distance_to(slot_position) < SLOT_TOLERANCE
 
 func grant_entry() -> void:
 	local_path.clear()
@@ -128,11 +130,12 @@ func _physics_process(delta: float) -> void:
 				return
 	elif state == State.QUEUE or state == State.WAIT:
 		next = slot_position
-		if position.distance_to(slot_position) < 3.0:
+		# Claim the tail in a small approach zone, then settle precisely.
+		var distance := position.distance_to(slot_position)
+		if not registered and distance < JOIN_DISTANCE:
+			dispatcher.arrive(self)
+		if registered and distance < SLOT_TOLERANCE:
 			local_path.clear()
-			if not registered:
-				dispatcher.arrive(self)
-				registered = true
 			state = State.WAIT
 			next = position
 		else:
@@ -171,9 +174,9 @@ func _physics_process(delta: float) -> void:
 				break
 			dispatcher.cleared(self, cursor, false)
 			cursor += 1
-		if cursor == ticket.path.size() - 1 and (position - output.center).dot(output.normal) < -radius - 2.0 and level.rooms[exit_gate].has_point(position):
+		if cursor == ticket.path.size() - 1 and (position - output.center).dot(output.normal) < -radius - 2.0 and level.rooms[level.network.gate_rooms[exit_gate]].has_point(position):
 			dispatcher.cleared(self, cursor, true)
-			room = exit_gate
+			room = level.network.gate_rooms[exit_gate]
 			state = State.TRAVEL
 			navigator.target_position = destination
 			next = position
@@ -197,6 +200,11 @@ func _physics_process(delta: float) -> void:
 		if not local_path.is_empty():
 			next = local_path[0]
 	navigator.avoidance_priority = 1.0 if next.distance_to(position) < 0.01 else 0.5
+	# Approaching bodies yield to the advancing line and the departing head.
+	if state == State.QUEUE:
+		navigator.avoidance_priority = 0.8 if registered else 0.3
+	elif state == State.ALIGN:
+		navigator.avoidance_priority = 0.9
 	navigator.velocity = (next - position).limit_length(speed * delta) / delta
 	queue_redraw()
 

@@ -1,7 +1,7 @@
-[gd_scene format=3 uid="uid://dnaampunsasq3"]
+[gd_scene format=3 uid="uid://dm8rowoke7she"]
 
-[ext_resource type="Script" uid="uid://24p68y2uludd" path="res://ResearchLevel.gd" id="1"]
-[ext_resource type="PackedScene" uid="uid://tbsng7cs1k8g" path="res://Objects/Wall/Wall.tscn" id="2"]
+[ext_resource type="Script" path="res://ResearchLevel.gd" id="1"]
+[ext_resource type="PackedScene" uid="uid://bpttq57baa6pd" path="res://Objects/Wall/Wall.tscn" id="2"]
 [ext_resource type="PackedScene" path="res://Objects/Camera/ResearchCamera.tscn" id="3"]
 
 [sub_resource type="NavigationPolygon" id="Room"]

@@ -1,10 +1,18 @@
 @tool
 extends Node2D
 const Layout = preload("PassageLayout.gd")
-@export var layout: Layout.Kind = Layout.Kind.ORIGINAL
 enum Traffic { RANDOM, LOWER_UPPER, CROSS_WING }
-## LOWER_UPPER requires MainStreet. CROSS_WING requires Hospital.
-@export var traffic: Traffic = Traffic.RANDOM
+enum Scenario { MultiDoorRooms, MainStreet, Hexagon, Hospital, Diamond, MainStreetHub, HospitalCross, GrandHall }
+## Selecting a scenario restores its navigation and polling defaults.
+@export var scenario: Scenario = Scenario.MultiDoorRooms:
+	set(value):
+		scenario = value
+		_apply_scenario()
+		if Engine.is_editor_hint() and is_node_ready():
+			_load_geometry()
+			queue_redraw()
+var layout: Layout.Kind = Layout.Kind.ORIGINAL
+var traffic: Traffic = Traffic.RANDOM
 var destinations: Array[PackedInt32Array] = []
 var network: Layout
 var frame := Vector2(1800,1000)
@@ -30,20 +38,20 @@ var polling_enabled := true
 		k_max = clampi(value, 1, 50)
 		if is_instance_valid(dispatcher):
 			dispatcher.k_max = k_max
+## Polling B only. Negative values remove the limit.
+@export var k_max_b := 5:
+	set(value):
+		k_max_b = value
+		if is_instance_valid(dispatcher) and dispatcher.core != null:
+			dispatcher.core.k_max_b = value
+## Per gate in gate order. Zero or missing entries use K Max.
+@export var k_per_gate := PackedInt32Array()
+## One-based primary visits, e.g. [1, 2, 1, 3] for three gates. Include every gate.
+@export var service_order := PackedInt32Array()
 @export var random_seed := 42
-var rooms: Array[Rect2] = [
-	Rect2(80, 330, 320, 280), Rect2(1400, 330, 320, 280),
-	Rect2(560, 110, 300, 280), Rect2(980, 110, 300, 280),
-	Rect2(560, 550, 300, 280), Rect2(980, 550, 300, 280)]
-var corridor := Rect2(400, 470 - HALF_PASSAGE, 1000, PASSAGE_WIDTH)
-var doors: Array[Rect2] = [
-	Rect2(710 - HALF_PASSAGE, 390, PASSAGE_WIDTH, 80 - HALF_PASSAGE),
-	Rect2(1130 - HALF_PASSAGE, 390, PASSAGE_WIDTH, 80 - HALF_PASSAGE),
-	Rect2(710 - HALF_PASSAGE, 470 + HALF_PASSAGE, PASSAGE_WIDTH, 80 - HALF_PASSAGE),
-	Rect2(1130 - HALF_PASSAGE, 470 + HALF_PASSAGE, PASSAGE_WIDTH, 80 - HALF_PASSAGE)]
-var centers: Array[Vector2] = [Vector2(400, 470), Vector2(1400, 470),
-	Vector2(710, 390), Vector2(1130, 390), Vector2(710, 550), Vector2(1130, 550)]
-var normals: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.DOWN, Vector2.UP, Vector2.UP]
+var rooms: Array[Rect2] = []
+var centers: Array[Vector2] = []
+var normals: Array[Vector2] = []
 var colors: Array[Color] = [Color("ffca70"), Color("71dbef"), Color("b9a0fa"), Color("f58ca4"), Color("9ee387"), Color("ffa879"), Color("c2d975"), Color("fbb2e4")]
 var interests: Array = []
 var dispatcher: PollingArea2D
@@ -55,23 +63,63 @@ var smoke := false
 var max_inside := 0
 var observed_pairs: Dictionary = {}
 
+func _apply_scenario() -> void:
+	layout = [Layout.Kind.ORIGINAL, Layout.Kind.MAIN_STREET, Layout.Kind.HEXAGON,
+		Layout.Kind.HOSPITAL, Layout.Kind.DIAMOND, Layout.Kind.MAIN_STREET, Layout.Kind.HOSPITAL, Layout.Kind.GRAND_HALL][scenario]
+	traffic = Traffic.RANDOM
+	navigation_mode = NavigationMode.POLLING_A
+	agent_speed = 360
+	k_max = 5
+	k_max_b = 5
+	k_per_gate = PackedInt32Array()
+	service_order = PackedInt32Array()
+	match scenario:
+		Scenario.MainStreet, Scenario.Hexagon:
+			k_max = 3
+		Scenario.Hospital:
+			navigation_mode = NavigationMode.POLLING_B
+			k_max = 1
+		Scenario.GrandHall:
+			traffic = Traffic.LOWER_UPPER
+		Scenario.MainStreetHub:
+			traffic = Traffic.LOWER_UPPER
+			navigation_mode = NavigationMode.POLLING_B
+			agent_speed = 600
+			k_max = 20
+			k_max_b = 0
+			k_per_gate = PackedInt32Array([2,2,2,2,2,2,15])
+		Scenario.HospitalCross:
+			traffic = Traffic.CROSS_WING
+			k_max = 3
+
+func _load_geometry() -> void:
+	network = Layout.new(layout, HALF_PASSAGE)
+	rooms = network.rooms
+	centers = network.gates
+	normals = network.normals
+	frame = network.frame
+
 func outline(rect: Rect2) -> PackedVector2Array:
 	return PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)])
 
 func interest_points(g: int) -> Array[Vector2]:
+	if layout == Layout.Kind.GRAND_HALL and g == 4:
+		var rect := rooms[g]
+		return [rect.position + Vector2(30,30), Vector2(rect.get_center().x,rect.position.y+30),
+			Vector2(rect.end.x-30,rect.position.y+30)]
 	if normals[g].x != 0:
 		return [Vector2(rooms[g].position.x + 30, rooms[g].end.y - 30), rooms[g].end - Vector2(30, 30)]
 	return [Vector2(rooms[g].end.x - 30, rooms[g].position.y + 30), rooms[g].end - Vector2(30, 30)]
 
 func _build_destinations() -> bool:
-	if (traffic == Traffic.LOWER_UPPER and layout != Layout.Kind.MAIN_STREET) or (traffic == Traffic.CROSS_WING and layout != Layout.Kind.HOSPITAL):
+	if (traffic == Traffic.LOWER_UPPER and layout not in [Layout.Kind.MAIN_STREET, Layout.Kind.GRAND_HALL]) or (traffic == Traffic.CROSS_WING and layout != Layout.Kind.HOSPITAL):
 		return false
 	destinations.clear()
 	for source in rooms.size():
 		var options := PackedInt32Array()
 		for offset in range(1,rooms.size()):
 			var target := (source + offset) % rooms.size()
-			if traffic == Traffic.LOWER_UPPER and source != 6 and target != 6:
+			if traffic == Traffic.LOWER_UPPER and source != rooms.size()-1 and target != rooms.size()-1:
 				continue
 			if traffic == Traffic.CROSS_WING and (source < 4) == (target < 4):
 				continue
@@ -80,14 +128,18 @@ func _build_destinations() -> bool:
 	return true
 
 func _ready() -> void:
-	if layout != Layout.Kind.ORIGINAL:
-		network = Layout.new(layout, HALF_PASSAGE)
-		rooms = network.rooms
-		centers = network.gates
-		normals = network.normals
-		frame = network.frame
 	if Engine.is_editor_hint():
+		_load_geometry()
 		return
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--scene="):
+			var index := Scenario.keys().find(arg.trim_prefix("--scene="))
+			if index < 0:
+				push_error("Unknown scenario " + arg)
+				get_tree().quit(1)
+				return
+			scenario = index
+	_load_geometry()
 	for argument in OS.get_cmdline_user_args():
 		if argument == "--no-yield":
 			junction_yield = false
@@ -99,6 +151,8 @@ func _ready() -> void:
 			random_seed = argument.get_slice("=", 1).to_int()
 		elif argument.begins_with("--speed="):
 			agent_speed = clampf(argument.get_slice("=", 1).to_float(), 100.0, 800.0)
+		elif argument.begins_with("--k-max-b="):
+			k_max_b = argument.get_slice("=", 1).to_int()
 		elif argument.begins_with("--k="):
 			k_max = argument.get_slice("=", 1).to_int()
 		elif argument == "--mode=ordinary":
@@ -122,52 +176,51 @@ func _ready() -> void:
 	dispatcher = PollingArea2D.new()
 	dispatcher.name = "CorridorDispatcher"
 	var definitions: Array[Dictionary] = []
-	for g in rooms.size():
+	for g in centers.size():
 		var tangent := normals[g].orthogonal()
 		var slots: Array[Vector2] = []
-		# Waiting pockets are to one side of the door, leaving its centerline free.
-		for depth in range(7):
-			for column in range(3):
-				var point: Vector2
-				if normals[g].x != 0:
-					point = centers[g] - normals[g] * (40.0 + depth * 34.0) + Vector2(0, -110 + column * 40)
-				else:
-					point = centers[g] - normals[g] * (35.0 + depth * 34.0) + Vector2(-120 + column * 40, 0)
-				slots.append(point)
+		# Seven short rows of three, starting beside the exit lane.
+		var lateral := Vector2.DOWN if normals[g].x != 0 else Vector2.RIGHT
+		for depth in 7:
+			for i in 3:
+				var column := i if depth % 2 == 0 else 2 - i
+				slots.append(centers[g] - normals[g] * (36.0 + depth * 32.0)
+					- lateral * (34.0 + column * 34.0))
 		definitions.append({"center": centers[g], "normal": normals[g],
 			"a": centers[g] - tangent * HALF_PASSAGE, "b": centers[g] + tangent * HALF_PASSAGE, "slots": slots})
+	for g in rooms.size():
 		interests.append(interest_points(g))
-		for j in range(2):
+		for j in interests[g].size():
 			var marker := Marker2D.new()
 			marker.name = "Room%d_Interest%d" % [g + 1, j + 1]
 			marker.position = interests[g][j]
 			add_child(marker)
 	var vertices: Array[Vector2] = centers.duplicate()
-	var links: Array[Vector2i]
-	if network:
-		vertices.append_array(network.nodes)
-		links = network.links
-	else:
-		vertices.append(Vector2(centers[2].x, centers[0].y))
-		vertices.append(Vector2(centers[3].x, centers[0].y))
-		links = [Vector2i(0,6), Vector2i(6,7), Vector2i(7,1),
-			Vector2i(2,6), Vector2i(3,7), Vector2i(4,6), Vector2i(5,7)]
-	dispatcher.configure(definitions, PollingArea2D.Graph.new(vertices, links, rooms.size()), navigation_mode == NavigationMode.POLLING_B)
+	vertices.append_array(network.nodes)
+	var links := network.links
+	dispatcher.configure(definitions, PollingArea2D.Graph.new(vertices, links, centers.size()), navigation_mode == NavigationMode.POLLING_B)
 	if polling_enabled:
+		if not dispatcher.core.configure_polling(k_per_gate, service_order):
+			push_error("Invalid polling settings. Use up to %d nonnegative limits and an empty order or all gates 1..%d with optional repeats." % [centers.size(), centers.size()])
+			dispatcher.free()
+			dispatcher = null
+			set_physics_process(false)
+			get_tree().quit(1)
+			return
+		dispatcher.core.k_max_b = k_max_b
 		metrics = Metrics.new(dispatcher.core, csv_prefix)
 	process_physics_priority = 200
 	dispatcher.k_max = k_max
 	add_child(dispatcher)
 	dispatcher.set_physics_process(polling_enabled)
-	var keys := Node.new()
+	var keys := KeyHandler.new()
 	keys.process_mode = Node.PROCESS_MODE_ALWAYS
-	keys.set_script(preload("MultiDoorKeys.gd"))
 	add_child(keys)
 	var camera := Camera2D.new()
-	camera.position = frame * 0.5 if network else Vector2(900, 440)
+	camera.position = frame * 0.5 if layout != Layout.Kind.ORIGINAL else Vector2(900, 440)
 	var viewport_size := get_viewport_rect().size
 	camera.zoom = Vector2.ONE * minf(viewport_size.x / frame.x, viewport_size.y / frame.y)
-	if network:
+	if layout != Layout.Kind.ORIGINAL:
 		var headroom := 70.0
 		camera.zoom = Vector2.ONE * minf(viewport_size.x / frame.x, maxf(1, viewport_size.y - headroom) / frame.y)
 		camera.position.y -= headroom * 0.5 / camera.zoom.y
@@ -196,20 +249,15 @@ func _ready() -> void:
 		var local_index := i / rooms.size()
 		var start_y := 55 if layout == Layout.Kind.DIAMOND else 95
 		body.position = rooms[body.room].position + Vector2(45 + (local_index % 4) * 58, start_y + (local_index / 4) * 65)
+		if layout == Layout.Kind.GRAND_HALL and body.room == 4:
+			body.position.x = 150 + (local_index % 5) * 300
 		add_child(body)
 		bodies.append(body)
 	queue_redraw()
 
 func _build_navigation_and_walls() -> void:
-	var remaining: Array[PackedVector2Array] = []
-	var holes: Array[PackedVector2Array] = []
-	if network:
-		remaining.append_array(network.floor_parts)
-		holes = network.holes
-	else:
-		remaining.append(outline(corridor))
-		for door in doors:
-			remaining.append(outline(door))
+	var remaining := network.floor_parts.duplicate()
+	var holes := network.holes.duplicate()
 	for room in rooms:
 		remaining.append(outline(room))
 	var merged: PackedVector2Array = remaining.pop_front()
@@ -217,6 +265,16 @@ func _build_navigation_and_walls() -> void:
 		var changed := false
 		for part in remaining:
 			var union := Geometry2D.merge_polygons(merged, part)
+			# The last room closes two courtyards between its three doors.
+			if layout == Layout.Kind.GRAND_HALL and remaining.size() == 1 and union.size() == 3:
+				for contour in union:
+					if Geometry2D.is_polygon_clockwise(contour):
+						holes.append(contour)
+					else:
+						merged = contour
+				remaining.erase(part)
+				changed = true
+				break
 			if union.size() == 1:
 				merged = union[0]
 				remaining.erase(part)
@@ -230,7 +288,7 @@ func _build_navigation_and_walls() -> void:
 	for hole in holes:
 		source.add_obstruction_outline(hole)
 	var polygon := NavigationPolygon.new()
-	if holes.is_empty():
+	if network.holes.is_empty():
 		polygon.agent_radius = BODY.BODY_RADIUS + 2.0
 		NavigationServer2D.bake_from_source_geometry_data(polygon, source)
 	else:
@@ -293,16 +351,23 @@ func _physics_process(delta: float) -> void:
 	metrics.sample(dispatcher.cost_us)
 	max_inside = maxi(max_inside, dispatcher.inside.size())
 	var counts: PackedStringArray = []
-	for g in rooms.size():
+	for g in centers.size():
 		counts.append("%s:%d" % [_gate_label(g), core.queues[g].size()])
-	label.text = "Polling %s   K=%d   %d NPC   %.1fs   Trips %d   Exits %d   |   Space pause   N step   R reset\n%s   Last %s   Main %s   Plan %d + %d   Conflicts %d   Active %d   Inside %d (peak %d)\nFIFO   %s     Edge labels: active / planned" % [
+	label.text = "Polling %s   Default K=%d   %d NPC   %.1fs   Trips %d   Exits %d   |   Space pause   N step   R reset\n%s   Last %s   Main %s   Plan %d + %d   Conflicts %d   Active %d   Inside %d (peak %d)\nFIFO   %s     Edge labels: active / planned" % [
 		"B" if core.extended else "A", k_max, agent_count, elapsed, trips, metrics.crossings.size(),
 		"IDLE" if core.main < 0 else "WAITING", _gate_label(core.last), _gate_label(core.main), core.primary_size, core.plan.size() - core.primary_size,
 		core.conflict_count, core.active.size(), dispatcher.inside.size(), max_inside, "  ".join(counts)]
+	if not k_per_gate.is_empty() or not service_order.is_empty():
+		var limits := PackedStringArray()
+		for g in centers.size():
+			limits.append(str(core.limit_for(g, k_max)))
+		label.text += "\nK [" + ", ".join(limits) + "]   Order " + (str(service_order) if not service_order.is_empty() else "auto")
+	if core.extended:
+		label.text += "   K Max B=" + ("unlimited" if core.k_max_b < 0 else str(core.k_max_b))
 	if traffic != Traffic.RANDOM:
 		label.text += "     " + Traffic.keys()[traffic]
 	for body in dispatcher.inside:
-		if not destinations[body.entry_gate].has(body.exit_gate):
+		if not destinations[network.gate_rooms[body.entry_gate]].has(network.gate_rooms[body.exit_gate]):
 			_fail("Disallowed physical route")
 		observed_pairs[Vector2i(body.entry_gate, body.exit_gate)] = true
 		if body.ticket == null or not core.active.has(body.ticket.token):
@@ -338,16 +403,12 @@ func _update_ordinary_mode() -> void:
 	for body in bodies:
 		if body.position.distance_to(body.start_position) > 20.0:
 			moved += 1
-		var in_passage := corridor.has_point(body.position)
-		for door in doors:
-			in_passage = in_passage or door.has_point(body.position)
-		if network:
-			in_passage = false
-			for part in network.floor_parts:
-				in_passage = in_passage or Geometry2D.is_point_in_polygon(body.position, part)
-			for hole in network.holes:
-				if Geometry2D.is_point_in_polygon(body.position, hole):
-					in_passage = false
+		var in_passage := false
+		for part in network.floor_parts:
+			in_passage = in_passage or Geometry2D.is_point_in_polygon(body.position, part)
+		for hole in network.holes:
+			if Geometry2D.is_point_in_polygon(body.position, hole):
+				in_passage = false
 		occupied += int(in_passage)
 		if body.state != body.State.TRAVEL:
 			_fail("Ordinary agent entered a polling state")
@@ -355,7 +416,7 @@ func _update_ordinary_mode() -> void:
 	label.text = "ORDINARY NAVIGATION | %d agents | speed %.0f | R restart\nTrips %d | %.1fs | bodies in passages %d | peak %d\nNavigationAgent2D + avoidance | no queues or admission | K not used" % [agent_count, agent_speed, trips, elapsed, occupied, max_inside]
 	queue_redraw()
 	if smoke and elapsed >= 240.0:
-		for g in rooms.size():
+		for g in centers.size():
 			if not dispatcher.core.queues[g].is_empty() or not dispatcher.reservations[g].is_empty() or dispatcher.core.visits[g] != 0:
 				_fail("Ordinary mode used the dispatcher")
 				return
@@ -370,6 +431,10 @@ func _fail(message: String) -> void:
 	push_error(message)
 	if smoke or benchmark:
 		get_tree().quit(1)
+
+class KeyHandler extends Node:
+	func _unhandled_key_input(event: InputEvent) -> void:
+		get_parent().handle_keys(event)
 
 func handle_keys(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -418,15 +483,10 @@ func _draw_edges() -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, frame), Color("18222e"))
-	if network:
-		for part in network.floor_parts:
-			draw_colored_polygon(part, Color("536679"))
-		for hole in network.holes:
-			draw_colored_polygon(hole, Color("18222e"))
-	else:
-		draw_rect(corridor, Color("536679"))
-		for door in doors:
-			draw_rect(door, Color("536679"))
+	for part in network.floor_parts:
+		draw_colored_polygon(part, Color("536679"))
+	for hole in network.holes:
+		draw_colored_polygon(hole, Color("18222e"))
 	for g in rooms.size():
 		draw_rect(rooms[g], Color("2c3c4d"))
 		draw_rect(rooms[g], colors[g].darkened(0.5), false, 2.0)
@@ -434,15 +494,23 @@ func _draw() -> void:
 			draw_circle(point, 10.0, colors[g], false, 2.0)
 			draw_line(point - Vector2(5, 0), point + Vector2(5, 0), colors[g], 2.0)
 			draw_line(point - Vector2(0, 5), point + Vector2(0, 5), colors[g], 2.0)
+		draw_string(ThemeDB.fallback_font, rooms[g].position + Vector2(12, -10), "ROOM " + _gate_label(g), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, colors[g])
+	for g in centers.size():
+		if layout == Layout.Kind.GRAND_HALL and g >= 4:
+			draw_string(ThemeDB.fallback_font, centers[g]+Vector2(16,24), _gate_label(g), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, colors[g])
 		var tangent := normals[g].orthogonal()
 		var tint := colors[g]
 		if dispatcher != null and dispatcher.core.main == g:
 			tint = Color.GOLD
 		draw_line(centers[g] - tangent * HALF_PASSAGE, centers[g] + tangent * HALF_PASSAGE, tint, 4.0)
-		draw_string(ThemeDB.fallback_font, rooms[g].position + Vector2(12, -10), "ROOM " + _gate_label(g), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, colors[g])
-		if dispatcher != null:
-			for body in dispatcher.reservations[g]:
-				draw_circle(body.slot_position, 9.0, Color(colors[g], 0.35), false, 1.0)
+		if dispatcher != null and polling_enabled:
+			var slots: Array = dispatcher.gates[g].slots
+			var count: int = dispatcher.lines[g].size()
+			draw_polyline(PackedVector2Array(slots), Color(colors[g], 0.18), 1.0)
+			for i in count:
+				draw_circle(slots[i], 9.0, Color(colors[g], 0.5), false, 1.0)
+			if count < slots.size():
+				draw_circle(slots[count], 4.0, Color(colors[g], 0.8))
 	if dispatcher != null and polling_enabled:
 		_draw_edges()
 	if layout == Layout.Kind.DIAMOND:

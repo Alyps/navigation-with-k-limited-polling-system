@@ -14,6 +14,8 @@ func run() -> void:
 	for mode in [0, 1, 2]:
 		var level := Level.new()
 		level.layout = layout
+		if layout == Level.Layout.Kind.GRAND_HALL:
+			level.scenario = Level.Scenario.GrandHall
 		level.agent_count = 0
 		level.navigation_mode = mode
 		root.add_child(level)
@@ -21,15 +23,15 @@ func run() -> void:
 		await physics_frame
 		for source in level.rooms.size():
 			for target in level.rooms.size():
-				if source == target:
+				if not level.destinations[source].has(target):
 					continue
-				for corner in range(2):
+				for corner in level.interests[target].size():
 					var body := Body.new()
 					body.level = level
 					body.dispatcher = level.dispatcher
 					body.polling_enabled = mode != 0
 					body.room = source
-					body.position = level.interests[source][1 - corner]
+					body.position = level.interests[source][(corner+1) % level.interests[source].size()]
 					body.speed = 600.0
 					level.add_child(body)
 					level.bodies.append(body)
@@ -54,5 +56,5 @@ func run() -> void:
 					await physics_frame
 		level.queue_free()
 		await physics_frame
-	print("PASS wall routes: %d crossings, all room pairs / both goal corners / all three modes, speed=600" % completed)
+	print("PASS wall routes: %d crossings, allowed pairs / all goals / all three modes, speed=600" % completed)
 	quit()

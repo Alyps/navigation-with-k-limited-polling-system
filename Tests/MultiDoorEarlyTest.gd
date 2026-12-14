@@ -50,7 +50,7 @@ func run() -> void:
 				break
 		assert(second.ticket != null and first.state == Body.State.CROSS)
 		assert(first.ticket.cursor == 1 and core.current.counts[3] == -1)
-		assert(first.position.y - first.radius >= level.corridor.position.y)
+		assert(first.position.y - first.radius >= level.centers[0].y - Level.HALF_PASSAGE)
 		level.queue_free()
 		await physics_frame
 	print("PASS physical A/B: stopped agent retained reservation, early admission after full clearance")

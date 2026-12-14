@@ -1,6 +1,6 @@
-[gd_scene format=3 uid="uid://dilpli07g502"]
+[gd_scene format=3 uid="uid://dnsr0csyvin8i"]
 
-[ext_resource type="Script" uid="uid://dv0u0so72n4y8" path="res://Objects/Agent/Agent.gd" id="1"]
+[ext_resource type="Script" path="res://Objects/Agent/Agent.gd" id="1"]
 
 [sub_resource type="CircleShape2D" id="Body"]
 radius = 8.0
@@ -8,7 +8,6 @@ radius = 8.0
 [node name="Agent" type="CharacterBody2D" unique_id=1162229547]
 collision_layer = 2
 script = ExtResource("1")
-speed = 300.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1880955747]
 shape = SubResource("Body")

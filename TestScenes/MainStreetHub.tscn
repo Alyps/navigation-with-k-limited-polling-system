@@ -1,9 +1,12 @@
-[gd_scene format=3 uid="uid://cjsep7thmjyoy"]
+[gd_scene format=3 uid="uid://cnhhahn5y3kgf"]
 
 [ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
 
 [node name="MainStreetHub" type="Node2D" unique_id=1663867757]
 script = ExtResource("1")
-layout = 1
-traffic = 1
-k_max = 3
+navigation_mode = 2
+agent_speed = 600.0
+k_max = 20
+k_max_b = 0
+k_per_gate = PackedInt32Array(2, 2, 2, 2, 2, 2, 15)
+service_order = PackedInt32Array()

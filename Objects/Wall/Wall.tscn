@@ -1,6 +1,6 @@
-[gd_scene format=3 uid="uid://tbsng7cs1k8g"]
+[gd_scene format=3 uid="uid://bpttq57baa6pd"]
 
-[ext_resource type="Texture2D" uid="uid://cpgsb2dksxlx" path="res://Objects/Wall/WallSprite.png" id="1_bkcia"]
+[ext_resource type="Texture2D" path="res://Objects/Wall/WallSprite.png" id="1_bkcia"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_t42fe"]
 size = Vector2(128, 128)

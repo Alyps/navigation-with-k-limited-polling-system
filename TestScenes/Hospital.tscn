@@ -1,9 +1,11 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://hk1k8e4o840p"]
 
-[ext_resource type="Script" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
+[ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
 
-[node name="Hospital" type="Node2D"]
+[node name="Hospital" type="Node2D" unique_id=102163873]
 script = ExtResource("1")
-layout = 3
 navigation_mode = 2
 k_max = 1
+k_max_b = 0
+k_per_gate = PackedInt32Array()
+service_order = PackedInt32Array()

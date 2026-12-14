@@ -25,7 +25,6 @@ var previous_side: int = -1
 var _registration_frames: Dictionary = {}
 var _assigned_slots: Dictionary = {}
 var _last_entry_time: float = -INF
-var _compacted: bool = false
 var _simulation_time: float = 0.0
 
 
@@ -54,12 +53,7 @@ func request(agent: Node2D, side: int) -> bool:
 		return false
 	if reservations[0].has(agent) or reservations[1].has(agent) or inside.has(agent):
 		return false
-	var slot_index: int = 0
-	var occupied: Array[int] = []
-	for other in reservations[side]:
-		occupied.append(_assigned_slots[other])
-	while occupied.has(slot_index):
-		slot_index += 1
+	var slot_index: int = reservations[side].size()
 	reservations[side].append(agent)
 	_assigned_slots[agent] = slot_index
 	agent.assign_waiting_position(_slots(side)[slot_index].global_position)
@@ -72,6 +66,7 @@ func register_arrival(agent: Node2D, side: int) -> void:
 	_registration_frames[agent] = Engine.get_physics_frames()
 	queues[side].append(agent)
 	queues[side].sort_custom(_registered_before)
+	_reassign(side)
 
 
 func confirm_entry(agent: Node2D) -> void:
@@ -82,6 +77,7 @@ func confirm_entry(agent: Node2D) -> void:
 	reservations[active_side].erase(agent)
 	_assigned_slots.erase(agent)
 	_registration_frames.erase(agent)
+	_reassign(active_side)
 	inside.append(agent)
 	_last_entry_time = _now()
 
@@ -98,8 +94,11 @@ func cancel(agent: Node2D) -> bool:
 	if permitted == agent:
 		permitted = null
 	for side in [Side.LEFT, Side.RIGHT]:
+		if not reservations[side].has(agent):
+			continue
 		queues[side].erase(agent)
 		reservations[side].erase(agent)
+		_reassign(side)
 	_registration_frames.erase(agent)
 	_assigned_slots.erase(agent)
 	return true
@@ -108,9 +107,6 @@ func cancel(agent: Node2D) -> bool:
 func _physics_process(delta: float) -> void:
 	_simulation_time += delta
 	if active_side != -1 and pending.is_empty() and permitted == null:
-		if not _compacted:
-			_reassign(active_side)
-			_compacted = true
 		if not inside.is_empty():
 			return
 		previous_side = active_side
@@ -140,11 +136,9 @@ func _begin_visit() -> void:
 		var left_frame: int = _registration_frames[queues[0][0]]
 		var right_frame: int = _registration_frames[queues[1][0]]
 		active_side = Side.LEFT if left_frame <= right_frame else Side.RIGHT
-	_reassign(active_side)
 	var count: int = queues[active_side].size()
 	var quota := mini(count, maxi(k_max, 1))
 	pending.assign(queues[active_side].slice(0, quota))
-	_compacted = false
 	_last_entry_time = -INF
 
 
@@ -155,6 +149,8 @@ func _reassign(side: int) -> void:
 			ordered.append(agent)
 	reservations[side] = ordered
 	for index in range(ordered.size()):
+		if _assigned_slots[ordered[index]] == index:
+			continue
 		_assigned_slots[ordered[index]] = index
 		ordered[index].assign_waiting_position(_slots(side)[index].global_position)
 
@@ -173,6 +169,11 @@ func _entry_spacing_is_safe() -> bool:
 
 
 func _registered_before(first: Node2D, second: Node2D) -> bool:
+	# Never reorder a frozen visit when more arrivals share its frame.
+	if first == permitted or second == permitted:
+		return first == permitted and first != second
+	if pending.has(first) != pending.has(second):
+		return pending.has(first)
 	if _registration_frames[first] == _registration_frames[second]:
 		return first.get_instance_id() < second.get_instance_id()
 	return _registration_frames[first] < _registration_frames[second]

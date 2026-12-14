@@ -7,7 +7,10 @@ var core: Dispatcher
 var k_max := 5
 var gates: Array[Dictionary]
 var controls: Array[Gate] = []
+# Reservations include approaching bodies. Only members of lines own slots.
 var reservations := []
+var lines := []
+var dirty_gates := {}
 var inside := []
 var completed := PackedInt32Array()
 var actors := {}
@@ -23,6 +26,7 @@ func configure(definitions: Array[Dictionary], graph: Graph, extended: bool) -> 
 	for gate in gates:
 		controls.append(Gate.new())
 		reservations.append([])
+		lines.append([])
 	completed.resize(gates.size())
 	process_physics_priority = 100
 
@@ -52,30 +56,43 @@ func reserve(body: Node2D, entry: int, exit_gate: int) -> bool:
 	if reservations[entry].size() >= gates[entry].slots.size():
 		return false
 	actors[body.agent_id] = body
-	var used: Array[int] = []
-	for other in reservations[entry]:
-		used.append(other.slot_index)
-	var slot := 0
-	while used.has(slot):
-		slot += 1
 	body.entry_gate = entry
 	body.exit_gate = exit_gate
 	reservations[entry].append(body)
-	body.assign_slot(slot, gates[entry].slots[slot])
+	var tail: int = lines[entry].size()
+	body.assign_slot(tail, gates[entry].slots[tail])
 	return true
 
 func arrive(body: Node2D) -> void:
 	if reservations[body.entry_gate].has(body) and not arrivals.has(body.agent_id):
 		arrivals.append(body.agent_id)
 
+func _remove_from_line(body: Node2D) -> void:
+	var gate: int = body.entry_gate
+	reservations[gate].erase(body)
+	lines[gate].erase(body)
+	dirty_gates[gate] = true
+
+func _refresh_line(gate: int) -> void:
+	var line: Array = lines[gate]
+	var slots: Array = gates[gate].slots
+	for i in line.size():
+		if line[i].slot_index != i:
+			line[i].assign_slot(i, slots[i])
+	# Approaching agents aim for the first vacant place, never a hole near the head.
+	for body in reservations[gate]:
+		if not body.registered and body.slot_index != line.size():
+			body.assign_slot(line.size(), slots[line.size()])
+
 func cancel(body: Node2D) -> bool:
 	var id: int = body.agent_id
 	if actors.get(id) != body or (core.requests.has(id) and not core.cancel(id)):
 		return false
 	body.halt()
+	body.registered = false
 	arrivals.erase(id)
 	actors.erase(id)
-	reservations[body.entry_gate].erase(body)
+	_remove_from_line(body)
 	return true
 
 func _on_event(kind: String, r: Dispatcher.Request, _step: int) -> void:
@@ -86,7 +103,7 @@ func _on_event(kind: String, r: Dispatcher.Request, _step: int) -> void:
 
 func confirm_entry(body: Node2D) -> void:
 	controls[body.entry_gate].entered(body)
-	reservations[body.entry_gate].erase(body)
+	_remove_from_line(body)
 	inside.append(body)
 	entries.append(body.ticket.token)
 
@@ -115,8 +132,18 @@ func _physics_process(_delta: float) -> void:
 	arrivals.sort()
 	for id in arrivals:
 		var body: Node2D = actors[id]
-		core.register(id, body.entry_gate, body.exit_gate)
+		var gate: int = body.entry_gate
+		# Resolve simultaneous arrivals by ID. A moving tail invalidates stale arrivals.
+		if body.registered or body.slot_index != lines[gate].size():
+			continue
+		if core.register(id, gate, body.exit_gate) != null:
+			body.registered = true
+			lines[gate].append(body)
+			dirty_gates[gate] = true
 	arrivals.clear()
+	for gate in dirty_gates:
+		_refresh_line(gate)
+	dirty_gates.clear()
 	core.dispatch(k_max)
 	cost_us = Time.get_ticks_usec() - start
 	for i in gates.size():

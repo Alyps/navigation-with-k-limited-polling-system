@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="navigation with k-limited polling system"
-run/main_scene="res://DefaultScene.tscn"
+run/main_scene="res://TestScenes/MultiDoorRooms.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
 

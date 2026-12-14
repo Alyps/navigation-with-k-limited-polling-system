@@ -1,8 +1,9 @@
 @tool
 extends RefCounted
 
-enum Kind { ORIGINAL, MAIN_STREET, HEXAGON, HOSPITAL, DIAMOND }
+enum Kind { ORIGINAL, MAIN_STREET, HEXAGON, HOSPITAL, DIAMOND, GRAND_HALL }
 var rooms: Array[Rect2] = []
+var gate_rooms := PackedInt32Array()
 var gates: Array[Vector2] = []
 var normals: Array[Vector2] = []
 var nodes: Array[Vector2] = []
@@ -15,6 +16,8 @@ var half_width: float
 func _init(kind: Kind, half: float) -> void:
 	half_width = half
 	match kind:
+		Kind.ORIGINAL:
+			_original()
 		Kind.MAIN_STREET:
 			_street()
 		Kind.HEXAGON:
@@ -23,11 +26,13 @@ func _init(kind: Kind, half: float) -> void:
 			_hospital()
 		Kind.DIAMOND:
 			_diamond()
+		Kind.GRAND_HALL:
+			_grand_hall()
 	var points: Array[Vector2] = gates.duplicate()
 	points.append_array(nodes)
 	for edge in links:
 		# Cyclic cores use an outer polygon with the bounded faces cut out.
-		if not holes.is_empty() and edge.x >= rooms.size():
+		if not holes.is_empty() and edge.x >= gates.size():
 			continue
 		var a := points[edge.x]
 		var b := points[edge.y]
@@ -35,12 +40,42 @@ func _init(kind: Kind, half: float) -> void:
 		var side := axis.orthogonal()
 		floor_parts.append(PackedVector2Array([a-axis+side,b+axis+side,b+axis-side,a-axis-side]))
 
-func _room(at: Vector2, normal: Vector2, node_id: int, n: int) -> void:
+func _gate(at: Vector2, normal: Vector2, node_id: int, n: int, room: int) -> void:
+	gate_rooms.append(room)
 	links.append(Vector2i(gates.size(), n + node_id))
 	gates.append(at)
 	normals.append(normal)
+
+func _room(at: Vector2, normal: Vector2, node_id: int, n: int) -> void:
+	_gate(at, normal, node_id, n, rooms.size())
 	var size := Vector2(300,280)
 	rooms.append(Rect2(at - (Vector2.ONE + normal) * size * 0.5, size))
+
+func _grand_hall() -> void:
+	frame = Vector2(1500,1040)
+	for i in 7:
+		nodes.append(Vector2(210 + 180*i, 540))
+		if i > 0:
+			links.append(Vector2i(6+i,7+i))
+	for i in 4:
+		_room(nodes[i*2]+Vector2(0,120),Vector2.UP,i*2,7)
+	rooms.append(Rect2(60,60,1380,360))
+	for i in [1,3,5]:
+		_gate(nodes[i]-Vector2(0,120),Vector2.DOWN,i,7,4)
+
+func _original() -> void:
+	frame = Vector2(1800,1000)
+	nodes.assign([Vector2(710,470),Vector2(1130,470)])
+	_room(Vector2(400,470),Vector2.RIGHT,0,6)
+	_room(Vector2(1400,470),Vector2.LEFT,1,6)
+	rooms[0] = Rect2(80,330,320,280)
+	rooms[1] = Rect2(1400,330,320,280)
+	for direction in [Vector2.DOWN,Vector2.UP]:
+		for i in 2:
+			_room(nodes[i]-direction*80, direction, i, 6)
+	# Preserve edge IDs used in measurements.
+	links.assign([Vector2i(0,6),Vector2i(6,7),Vector2i(7,1),
+		Vector2i(2,6),Vector2i(3,7),Vector2i(4,6),Vector2i(5,7)])
 
 func _street() -> void:
 	frame = Vector2(2220,1100)

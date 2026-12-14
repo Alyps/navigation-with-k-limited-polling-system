@@ -7,3 +7,8 @@ editor_description = "Поискать больше подтверждений �
 
 Сужающуяся геометрия."
 script = ExtResource("1")
+scenario = 7
+navigation_mode = 2
+k_max_b = 20
+k_per_gate = PackedInt32Array()
+service_order = PackedInt32Array()

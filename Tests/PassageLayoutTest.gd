@@ -5,10 +5,11 @@ const Map = preload("res://Objects/Navigation/ReservationMap.gd")
 const Level = preload("res://TestScenes/MultiDoorLevel.gd")
 
 func _init() -> void:
-	for kind in [Layout.Kind.MAIN_STREET, Layout.Kind.HEXAGON, Layout.Kind.HOSPITAL, Layout.Kind.DIAMOND]:
+	for kind in Layout.Kind.values():
 		var data := Layout.new(kind, Level.HALF_PASSAGE)
-		var count := data.rooms.size()
-		assert(count == [0,7,6,8,4][kind])
+		var count := data.gates.size()
+		assert(count == [6,7,6,8,4,7][kind])
+		assert(data.rooms.size() == [6,7,6,8,4,5][kind])
 		var points := data.gates.duplicate()
 		points.append_array(data.nodes)
 		var graph := Graph.new(points, data.links, count)
@@ -43,5 +44,5 @@ func _init() -> void:
 					assert((visited.has(9) and visited.has(12)) == ((g < 4) != (h < 4)))
 				if kind == Layout.Kind.MAIN_STREET and g == 0 and h == 5:
 					assert(visited == [0,7,8,9,10,11,12,13,5])
-	print("PASS layout graphs: 140 routes including Diamond, ring, diameters, bridge and shared street")
+	print("PASS layout graphs: 224 directed gate routes across six layouts")
 	quit()

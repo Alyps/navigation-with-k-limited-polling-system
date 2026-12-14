@@ -1,7 +1,9 @@
-[gd_scene format=3 uid="uid://d188klf33xcue"]
+[gd_scene format=3 uid="uid://cm37x84tptc1k"]
 
 [ext_resource type="Script" uid="uid://bcgrbkyww4vem" path="res://TestScenes/MultiDoorLevel.gd" id="1"]
 
 [node name="Diamond" type="Node2D" unique_id=2063363274]
 script = ExtResource("1")
-layout = 4
+k_max_b = 0
+k_per_gate = PackedInt32Array()
+service_order = PackedInt32Array()

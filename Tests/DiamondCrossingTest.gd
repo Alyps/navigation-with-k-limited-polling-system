@@ -1,7 +1,7 @@
 extends SceneTree
 const Level = preload("res://TestScenes/MultiDoorLevel.gd")
 const Body = preload("res://TestScenes/MultiDoorBody.gd")
-const Scene = preload("res://TestScenes/Diamond.tscn")
+const Scene = preload("res://TestScenes/MultiDoorRooms.tscn")
 
 func _init() -> void:
 	run.call_deferred()
@@ -24,6 +24,7 @@ func spawn(level: Level, source: int, target: int) -> Body:
 func run() -> void:
 	for mode in [1,2]:
 		var level: Level = Scene.instantiate()
+		level.scenario = Level.Scenario.Diamond
 		level.navigation_mode = mode
 		level.agent_count = 0
 		root.add_child(level)
